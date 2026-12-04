@@ -20,6 +20,36 @@ MAX_CATEGORIZATION_TOKENS = 1024
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 
+# LangSmith tracing (opt-in). Tracing is enabled only when explicitly
+# requested and an API key is present; otherwise LangChain's automatic
+# tracer is disabled so normal runs stay local.
+LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY", "").strip()
+LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "repo-intel-agent").strip() or "repo-intel-agent"
+LANGSMITH_ENDPOINT = os.getenv(
+    "LANGSMITH_ENDPOINT", "https://api.smith.langchain.com"
+).strip() or "https://api.smith.langchain.com"
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+LANGSMITH_TRACING_REQUESTED = _env_bool("LANGSMITH_TRACING") or _env_bool(
+    "LANGCHAIN_TRACING_V2"
+)
+LANGSMITH_TRACING_ENABLED = LANGSMITH_TRACING_REQUESTED and bool(LANGSMITH_API_KEY)
+
+if LANGSMITH_TRACING_ENABLED:
+    os.environ.setdefault("LANGSMITH_TRACING", "true")
+    os.environ.setdefault("LANGCHAIN_TRACING_V2", "true")
+    os.environ.setdefault("LANGSMITH_API_KEY", LANGSMITH_API_KEY)
+    os.environ.setdefault("LANGSMITH_PROJECT", LANGSMITH_PROJECT)
+    os.environ.setdefault("LANGSMITH_ENDPOINT", LANGSMITH_ENDPOINT)
+else:
+    # Prevent LangChain from auto-enabling a tracer with incomplete config.
+    os.environ["LANGSMITH_TRACING"] = "false"
+    os.environ["LANGCHAIN_TRACING_V2"] = "false"
+
 GITHUB_API_BASE = "https://api.github.com"
 CACHE_DIR = PROJECT_ROOT / "cache"
 CACHE_TTL_SECONDS = 900  # 15 minutes
