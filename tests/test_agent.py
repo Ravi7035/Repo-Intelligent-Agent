@@ -28,6 +28,62 @@ class StubAgent:
         return {"messages": self._prior + self._new}
 
 
+class InterruptStubAgent:
+    """First invoke pauses for approval; resume returns the final reply."""
+
+    def __init__(self):
+        self.resume_inputs = []
+
+    def get_state(self, config):
+        return SimpleNamespace(values={"messages": []})
+
+    def invoke(self, payload, config):
+        from langgraph.types import Command
+
+        if isinstance(payload, Command):
+            self.resume_inputs.append(payload)
+            return {"messages": [msg("done after approval")]}
+        interrupt_obj = SimpleNamespace(
+            value={"type": "tool_approval", "tool": "get_repo_info", "args": {"repo": "a/b"}}
+        )
+        return {"messages": [msg("working")], "__interrupt__": [interrupt_obj]}
+
+
+class TestChatInterrupts(unittest.TestCase):
+    def test_handler_decision_resumed_via_command(self):
+        from langgraph.types import Command
+
+        stub = InterruptStubAgent()
+        seen = []
+
+        def handler(payload):
+            seen.append(payload)
+            return {"action": "approve"}
+
+        reply, _ = chat(stub, "hi", approval_handler=handler)
+        self.assertEqual(reply, "done after approval")
+        self.assertEqual(seen[0]["tool"], "get_repo_info")
+        self.assertEqual(len(stub.resume_inputs), 1)
+        self.assertIsInstance(stub.resume_inputs[0], Command)
+        self.assertEqual(stub.resume_inputs[0].resume, {"action": "approve"})
+
+    def test_no_handler_auto_rejects(self):
+        stub = InterruptStubAgent()
+        reply, _ = chat(stub, "hi")
+        self.assertEqual(reply, "done after approval")
+        self.assertEqual(stub.resume_inputs[0].resume["action"], "reject")
+
+    def test_handler_exception_auto_rejects(self):
+        stub = InterruptStubAgent()
+
+        def boom(payload):
+            raise EOFError
+
+        reply, _ = chat(stub, "hi", approval_handler=boom)
+        self.assertEqual(reply, "done after approval")
+        self.assertEqual(stub.resume_inputs[0].resume["action"], "reject")
+
+
 class TestChat(unittest.TestCase):
     def test_reply_and_tool_calls_reported(self):
         prior = [msg("old")]
@@ -148,11 +204,28 @@ class TestBuildAgent(unittest.TestCase):
         primary.with_fallbacks.assert_called_once_with([fallback])
         args, kwargs = mock_create.call_args
         self.assertIs(args[0], llm_chain)
-        self.assertIs(args[1], agent_module.TOOLS)
+        self.assertIs(args[1], agent_module.TOOLS_WITH_APPROVAL)  # HITL default on
         self.assertEqual(kwargs["prompt"], agent_module.SYSTEM_PROMPT)
         self.assertIn("checkpointer", kwargs)
         self.assertIs(kwargs["pre_model_hook"], agent_module._pre_model_hook)
         mock_saver.assert_called_once_with()
+
+    def test_hitl_off_uses_plain_tools_and_shared_checkpointer(self):
+        from unittest.mock import MagicMock as _MM
+
+        sentinel, saver = object(), _MM()
+        with (
+            patch.object(agent_module, "GROQ_API_KEY", "test-key"),
+            patch.object(agent_module, "ChatGroq", side_effect=[_MM(), _MM()]),
+            patch.object(agent_module, "create_react_agent", return_value=sentinel) as mock_create,
+            patch.object(agent_module, "MemorySaver") as mock_saver,
+        ):
+            result = build_agent(hitl=False, checkpointer=saver)
+        self.assertIs(result, sentinel)
+        args, kwargs = mock_create.call_args
+        self.assertIs(args[1], agent_module.TOOLS)
+        self.assertIs(kwargs["checkpointer"], saver)
+        mock_saver.assert_not_called()
 
 
 if __name__ == "__main__":

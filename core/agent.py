@@ -7,10 +7,11 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
+from langgraph.types import Command
 
 from core.config import GROQ_API_KEY, MAX_RESPONSE_TOKENS, MODEL_FALLBACK, MODEL_PRIMARY
 from core.prompts import SYSTEM_PROMPT
-from core.tools import TOOLS
+from core.tools import TOOLS, TOOLS_WITH_APPROVAL
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +81,13 @@ def _pre_model_hook(state):
     return {"llm_input_messages": prune_messages(messages)}
 
 
-def build_agent():
-    """Create the LangGraph ReAct agent with in-memory conversation state."""
+def build_agent(hitl: bool = True, checkpointer=None):
+    """Create the LangGraph ReAct agent with in-memory conversation state.
+
+    With ``hitl`` (default), every tool call pauses for human approval via a
+    LangGraph interrupt. Pass a shared ``checkpointer`` to preserve history
+    when rebuilding (e.g. toggling HITL in the CLI).
+    """
     if not GROQ_API_KEY or GROQ_API_KEY == "your_groq_api_key_here":
         raise RuntimeError("GROQ_API_KEY is not set in .env")
     primary = ChatGroq(
@@ -101,13 +107,30 @@ def build_agent():
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*create_react_agent has been moved.*")
         return create_react_agent(
-            llm, TOOLS, prompt=SYSTEM_PROMPT, checkpointer=MemorySaver(),
+            llm, TOOLS_WITH_APPROVAL if hitl else TOOLS,
+            prompt=SYSTEM_PROMPT,
+            checkpointer=checkpointer if checkpointer is not None else MemorySaver(),
             pre_model_hook=_pre_model_hook,
         )
 
 
-def chat(agent, message: str, thread_id: str = "cli") -> tuple[str, list[str]]:
-    """Send one message; return (reply_text, tool_calls_made_this_turn)."""
+def _interrupt_payload(result) -> dict | None:
+    interrupts = (result or {}).get("__interrupt__") if isinstance(result, dict) else None
+    if not interrupts:
+        return None
+    first = interrupts[0]
+    value = getattr(first, "value", first)
+    return value if isinstance(value, dict) else {"value": value}
+
+
+def chat(agent, message: str, thread_id: str = "cli", approval_handler=None) -> tuple[str, list[str]]:
+    """Send one message; return (reply_text, tool_calls_made_this_turn).
+
+    If the agent pauses for tool approval (HITL interrupt), ``approval_handler``
+    is called with the approval payload and must return a decision dict
+    ({"action": "approve"/"reject"/"edit", ...}). Without a handler, pending
+    tools are auto-rejected so non-interactive callers never hang.
+    """
     config = {
         "configurable": {"thread_id": thread_id},
         "recursion_limit": 25,
@@ -118,6 +141,17 @@ def chat(agent, message: str, thread_id: str = "cli") -> tuple[str, list[str]]:
     except Exception:
         before = 0
     result = agent.invoke({"messages": [{"role": "user", "content": message}]}, config)
+    while (payload := _interrupt_payload(result)) is not None:
+        if approval_handler is not None:
+            try:
+                decision = approval_handler(payload)
+            except Exception as exc:  # a broken/EOF prompt must not hang the graph
+                logger.warning("Approval handler failed (%s); rejecting tool", exc)
+                decision = {"action": "reject", "reason": "approval prompt unavailable"}
+        else:
+            decision = {"action": "reject", "reason": "approval required but no handler provided"}
+        logger.info("Approval decision for %s: %s", payload.get("tool"), decision)
+        result = agent.invoke(Command(resume=decision), config)
     messages = result["messages"]
     tool_calls: list[str] = []
     for msg in messages[before:]:
