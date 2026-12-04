@@ -4,4 +4,5 @@ __pycache__/
 *.pyc
 cache/*.json
 reports/*.md
+reports/*.json
 .pytest_cache/
