@@ -237,8 +237,10 @@ class GitHubClient:
         return found
 
     def list_issues(self, state: str = "open", limit: int = MAX_LIST_ITEMS) -> list[dict]:
+        # Fetch a full page: the endpoint interleaves PRs, which are filtered
+        # out below, so per_page=limit would under-fill the requested limit.
         d = self._get(self._repo_path("/issues"),
-                      {"state": state, "per_page": min(limit, 100), "sort": "updated"})
+                      {"state": state, "per_page": 100, "sort": "updated"})
         out = []
         for i in d:
             if "pull_request" in i:  # GitHub issues endpoint also returns PRs

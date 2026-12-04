@@ -63,6 +63,23 @@ class TestGitHubClient(unittest.TestCase):
         client = make_client(lambda req: json_resp({"encoding": "base64", "content": payload}))
         self.assertEqual(client.get_file_content("README.md")["content"], "hello world")
 
+    def test_list_issues_fetches_full_page_to_fill_limit_after_pr_filter(self):
+        seen = {}
+
+        def handler(req):
+            seen["per_page"] = req.url.params.get("per_page")
+            return json_resp([
+                {"number": 1, "title": "PR as issue", "state": "open", "labels": [],
+                 "user": {"login": "b"}, "created_at": "2024-01-01", "updated_at": "2024-01-02",
+                 "comments": 0, "html_url": "u1", "pull_request": {"url": "x"}},
+                {"number": 2, "title": "Real issue", "state": "open", "labels": [],
+                 "user": {"login": "a"}, "created_at": "2024-01-01", "updated_at": "2024-01-02",
+                 "comments": 0, "html_url": "u2"},
+            ])
+        issues = make_client(handler).list_issues(limit=1)
+        self.assertEqual(seen["per_page"], "100")
+        self.assertEqual([i["number"] for i in issues], [2])
+
     def test_list_issues_includes_truncated_body(self):
         def handler(req):
             return json_resp([
