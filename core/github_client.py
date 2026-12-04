@@ -264,6 +264,7 @@ class GitHubClient:
             "number": p["number"], "title": p["title"], "state": p["state"],
             "author": (p.get("user") or {}).get("login"),
             "created_at": p["created_at"], "updated_at": p["updated_at"],
+            "closed_at": p.get("closed_at"), "merged_at": p.get("merged_at"),
             "draft": p.get("draft", False), "url": p["html_url"],
             "head": (p.get("head") or {}).get("ref"), "base": (p.get("base") or {}).get("ref"),
         } for p in d[:limit]]

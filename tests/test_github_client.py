@@ -106,6 +106,19 @@ class TestGitHubClient(unittest.TestCase):
         self.assertTrue(pr["draft"])
         self.assertEqual(pr["head"], "fix")
 
+    def test_list_pull_requests_includes_merge_timestamps(self):
+        def handler(req):
+            return json_resp([
+                {"number": 5, "title": "Merged work", "state": "closed",
+                 "user": {"login": "dev"}, "created_at": "2024-01-01",
+                 "updated_at": "2024-01-03", "closed_at": "2024-01-03",
+                 "merged_at": "2024-01-03", "draft": False, "html_url": "u5",
+                 "head": {"ref": "f"}, "base": {"ref": "main"}},
+            ])
+        prs = make_client(handler).list_pull_requests(state="closed")
+        self.assertEqual(prs[0]["merged_at"], "2024-01-03")
+        self.assertEqual(prs[0]["closed_at"], "2024-01-03")
+
     def test_get_pull_request_404(self):
         client = make_client(lambda req: json_resp({"message": "Not Found"}, status=404))
         with self.assertRaises(RepoNotFoundError):
