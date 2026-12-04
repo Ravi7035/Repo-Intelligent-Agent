@@ -21,6 +21,7 @@ from core.config import (
     CACHE_TTL_SECONDS,
     GITHUB_API_BASE,
     GITHUB_TOKEN,
+    MAX_BODY_CHARS,
     MAX_DIFF_CHARS,
     MAX_FILE_CHARS,
     MAX_LIST_ITEMS,
@@ -244,6 +245,7 @@ class GitHubClient:
                 continue
             out.append({
                 "number": i["number"], "title": i["title"], "state": i["state"],
+                "body": (i.get("body") or "")[:MAX_BODY_CHARS],
                 "labels": [l["name"] for l in i.get("labels", [])],
                 "author": (i.get("user") or {}).get("login"),
                 "created_at": i["created_at"], "updated_at": i["updated_at"],
@@ -263,6 +265,21 @@ class GitHubClient:
             "draft": p.get("draft", False), "url": p["html_url"],
             "head": (p.get("head") or {}).get("ref"), "base": (p.get("base") or {}).get("ref"),
         } for p in d[:limit]]
+
+    def get_pull_request(self, number: int) -> dict:
+        d = self._get(self._repo_path(f"/pulls/{number}"))
+        return {
+            "number": d["number"], "title": d["title"], "state": d["state"],
+            "body": (d.get("body") or "")[:MAX_BODY_CHARS],
+            "author": (d.get("user") or {}).get("login"),
+            "created_at": d.get("created_at"), "updated_at": d.get("updated_at"),
+            "draft": d.get("draft", False), "merged": d.get("merged", False),
+            "url": d["html_url"],
+            "head": (d.get("head") or {}).get("ref"), "base": (d.get("base") or {}).get("ref"),
+            "additions": d.get("additions", 0), "deletions": d.get("deletions", 0),
+            "changed_files": d.get("changed_files", 0), "commits": d.get("commits", 0),
+            "mergeable": d.get("mergeable"),
+        }
 
     def get_pr_files(self, number: int) -> dict:
         d = self._get(self._repo_path(f"/pulls/{number}/files"), {"per_page": 100})

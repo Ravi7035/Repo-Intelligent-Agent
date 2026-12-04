@@ -63,6 +63,37 @@ class TestGitHubClient(unittest.TestCase):
         client = make_client(lambda req: json_resp({"encoding": "base64", "content": payload}))
         self.assertEqual(client.get_file_content("README.md")["content"], "hello world")
 
+    def test_list_issues_includes_truncated_body(self):
+        def handler(req):
+            return json_resp([
+                {"number": 7, "title": "Crash", "state": "open", "body": "x" * 5000,
+                 "labels": [], "user": {"login": "a"}, "created_at": "2024-01-01",
+                 "updated_at": "2024-01-02", "comments": 0, "html_url": "u7"},
+            ])
+        issues = make_client(handler).list_issues()
+        self.assertEqual(len(issues[0]["body"]), 2000)
+
+    def test_get_pull_request_normalizes(self):
+        def handler(req):
+            self.assertTrue(req.url.path.endswith("/repos/pallets/flask/pulls/42"))
+            return json_resp({"number": 42, "title": "Fix bug", "state": "open",
+                              "body": "desc", "user": {"login": "dev"},
+                              "created_at": "2024-01-01", "updated_at": "2024-01-02",
+                              "draft": True, "merged": False, "html_url": "u42",
+                              "head": {"ref": "fix"}, "base": {"ref": "main"},
+                              "additions": 10, "deletions": 3, "changed_files": 2,
+                              "commits": 1, "mergeable": True})
+        pr = make_client(handler).get_pull_request(42)
+        self.assertEqual(pr["additions"], 10)
+        self.assertEqual(pr["changed_files"], 2)
+        self.assertTrue(pr["draft"])
+        self.assertEqual(pr["head"], "fix")
+
+    def test_get_pull_request_404(self):
+        client = make_client(lambda req: json_resp({"message": "Not Found"}, status=404))
+        with self.assertRaises(RepoNotFoundError):
+            client.get_pull_request(999)
+
     def test_invalid_full_name(self):
         with self.assertRaises(ValueError):
             GitHubClient.from_full_name("badformat")
