@@ -155,6 +155,17 @@ class TestBuildSnapshot(unittest.TestCase):
         self.assertTrue(snap["caveats"])
         self.assertEqual(len(snap["activity"]["recent_commits"]), 5)
 
+    def test_last_commit_known_when_window_empty(self):
+        class EmptyWindowClient(FakeClient):
+            def list_commits(self, limit=100, since=None):
+                if since:
+                    return []
+                return [commit("old1", "dev", "2026-10-30T00:00:00Z")]
+
+        snap = build_snapshot(EmptyWindowClient(), days=30, now=NOW)
+        self.assertEqual(snap["metrics"]["commits_in_window"], 0)
+        self.assertEqual(snap["metrics"]["days_since_last_commit"], 35.0)
+
     def test_days_clamped(self):
         snap = build_snapshot(FakeClient(), days=9999, now=NOW)
         self.assertEqual(snap["window_days"], 365)

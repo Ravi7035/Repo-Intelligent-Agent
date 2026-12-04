@@ -249,6 +249,14 @@ def build_snapshot(client: Any, days: int = 30, now: datetime | None = None) -> 
 
     metrics = compute_metrics(repo, commits, open_issues, open_prs, closed_prs,
                               contributors, now, days=days)
+    if metrics["days_since_last_commit"] is None:
+        # Window fetch is since-filtered; ask for the newest commit overall.
+        try:
+            latest = client.list_commits(limit=1)
+        except Exception:
+            latest = []
+        if latest:
+            metrics["days_since_last_commit"] = _round(_days_ago(now, latest[0].get("date")))
     health = score_health(metrics, repo)
 
     stale_sorted = sorted(
