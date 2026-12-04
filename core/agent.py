@@ -1,0 +1,55 @@
+"""LangGraph agent (Phase 2). LangSmith tracing is intentionally NOT used."""
+import logging
+import warnings
+
+from langchain_groq import ChatGroq
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.prebuilt import create_react_agent
+
+from core.config import GROQ_API_KEY, MODEL_PRIMARY
+from core.prompts import SYSTEM_PROMPT
+from core.tools import TOOLS
+
+logger = logging.getLogger(__name__)
+
+
+def build_agent():
+    """Create the LangGraph ReAct agent with in-memory conversation state."""
+    if not GROQ_API_KEY or GROQ_API_KEY == "your_groq_api_key_here":
+        raise RuntimeError("GROQ_API_KEY is not set in .env")
+    llm = ChatGroq(
+        model=MODEL_PRIMARY,
+        api_key=GROQ_API_KEY,
+        temperature=0,
+        max_tokens=4096,
+    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*create_react_agent has been moved.*")
+        return create_react_agent(
+            llm, TOOLS, prompt=SYSTEM_PROMPT, checkpointer=MemorySaver()
+        )
+
+
+def chat(agent, message: str, thread_id: str = "cli") -> tuple[str, list[str]]:
+    """Send one message; return (reply_text, tool_calls_made_this_turn)."""
+    config = {"configurable": {"thread_id": thread_id}}
+    try:
+        before = len(agent.get_state(config).values.get("messages", []))
+    except Exception:
+        before = 0
+    result = agent.invoke({"messages": [{"role": "user", "content": message}]}, config)
+    messages = result["messages"]
+    tool_calls: list[str] = []
+    for msg in messages[before:]:
+        for call in getattr(msg, "tool_calls", None) or []:
+            name = call.get("name") if isinstance(call, dict) else getattr(call, "name", None)
+            args = call.get("args") if isinstance(call, dict) else getattr(call, "args", None)
+            if name:
+                tool_calls.append(f"{name}({args})")
+                logger.info("Tool call: %s(%s)", name, args)
+    reply = messages[-1].content if messages else ""
+    if isinstance(reply, list):  # some models return content blocks
+        reply = "\n".join(
+            part.get("text", "") if isinstance(part, dict) else str(part) for part in reply
+        )
+    return str(reply).strip(), tool_calls
