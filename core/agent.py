@@ -3,6 +3,7 @@ import logging
 import warnings
 
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
@@ -40,6 +41,44 @@ class TokenUsageLogger(BaseCallbackHandler):
 
 token_usage_logger = TokenUsageLogger()
 
+CONDENSED_TOOL_CHARS = 400
+
+
+def prune_messages(messages):
+    """Condense stale tool results in the model's view (state is untouched).
+
+    Tool results from turns before the latest user message are replaced with
+    a short digest; the current turn's tool results, and all user/assistant
+    messages, are kept verbatim. This bounds context growth across a long
+    CLI session without deleting any conversation history.
+    """
+    messages = list(messages or [])
+    last_human = max(
+        (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
+        default=None,
+    )
+    if last_human is None:
+        return messages
+    out = []
+    for i, msg in enumerate(messages):
+        if i < last_human and isinstance(msg, ToolMessage):
+            content = msg.content if isinstance(msg.content, str) else str(msg.content)
+            if len(content) > CONDENSED_TOOL_CHARS:
+                name = getattr(msg, "name", None) or "tool"
+                digest = (
+                    f"[Condensed {name} result from an earlier turn: "
+                    f"{content[:300]} ...]"
+                )
+                out.append(msg.model_copy(update={"content": digest}))
+                continue
+        out.append(msg)
+    return out
+
+
+def _pre_model_hook(state):
+    messages = state["messages"] if isinstance(state, dict) else getattr(state, "messages", [])
+    return {"llm_input_messages": prune_messages(messages)}
+
 
 def build_agent():
     """Create the LangGraph ReAct agent with in-memory conversation state."""
@@ -62,7 +101,8 @@ def build_agent():
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*create_react_agent has been moved.*")
         return create_react_agent(
-            llm, TOOLS, prompt=SYSTEM_PROMPT, checkpointer=MemorySaver()
+            llm, TOOLS, prompt=SYSTEM_PROMPT, checkpointer=MemorySaver(),
+            pre_model_hook=_pre_model_hook,
         )
 
 

@@ -65,6 +65,40 @@ class TestTokenUsageLogger(unittest.TestCase):
         self.assertNotIn("hello world", logs.output[0])
 
 
+class TestPruneMessages(unittest.TestCase):
+    def _messages(self):
+        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+        return [
+            HumanMessage(content="first question"),
+            AIMessage(content="", tool_calls=[{"name": "get_repo_info", "args": {}, "id": "1"}]),
+            ToolMessage(content="z" * 5000, tool_call_id="1", name="get_repo_info"),
+            AIMessage(content="first answer"),
+            HumanMessage(content="second question"),
+            AIMessage(content="", tool_calls=[{"name": "get_repo_info", "args": {}, "id": "2"}]),
+            ToolMessage(content="y" * 5000, tool_call_id="2", name="get_repo_info"),
+        ]
+
+    def test_stale_tool_result_condensed_current_turn_kept(self):
+        msgs = self._messages()
+        pruned = agent_module.prune_messages(msgs)
+        self.assertLess(len(pruned[2].content), 500)
+        self.assertIn("Condensed get_repo_info result", pruned[2].content)
+        self.assertEqual(len(pruned[6].content), 5000)  # current turn intact
+        self.assertEqual(pruned[0].content, "first question")
+        self.assertEqual(pruned[3].content, "first answer")
+
+    def test_original_state_not_mutated(self):
+        msgs = self._messages()
+        agent_module.prune_messages(msgs)
+        self.assertEqual(len(msgs[2].content), 5000)
+
+    def test_pre_model_hook_returns_llm_input(self):
+        out = agent_module._pre_model_hook({"messages": self._messages()})
+        self.assertIn("llm_input_messages", out)
+        self.assertEqual(len(out["llm_input_messages"]), 7)
+
+
 class TestPromptGuidance(unittest.TestCase):
     def test_issue_and_pr_guidance_present(self):
         prompt = agent_module.SYSTEM_PROMPT
@@ -117,6 +151,7 @@ class TestBuildAgent(unittest.TestCase):
         self.assertIs(args[1], agent_module.TOOLS)
         self.assertEqual(kwargs["prompt"], agent_module.SYSTEM_PROMPT)
         self.assertIn("checkpointer", kwargs)
+        self.assertIs(kwargs["pre_model_hook"], agent_module._pre_model_hook)
         mock_saver.assert_called_once_with()
 
 
