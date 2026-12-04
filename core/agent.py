@@ -1,4 +1,4 @@
-"""LangGraph agent (Phase 2). LangSmith tracing is intentionally NOT used."""
+"""LangGraph agent. LangSmith tracing is opt-in via environment configuration."""
 import logging
 import warnings
 
@@ -9,7 +9,14 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
 from langgraph.types import Command
 
-from core.config import GROQ_API_KEY, MAX_RESPONSE_TOKENS, MODEL_FALLBACK, MODEL_PRIMARY
+from core.config import (
+    GROQ_API_KEY,
+    LANGSMITH_PROJECT,
+    LANGSMITH_TRACING_ENABLED,
+    MAX_RESPONSE_TOKENS,
+    MODEL_FALLBACK,
+    MODEL_PRIMARY,
+)
 from core.prompts import SYSTEM_PROMPT
 from core.tools import TOOLS, TOOLS_WITH_APPROVAL
 
@@ -114,6 +121,36 @@ def build_agent(hitl: bool = True, checkpointer=None):
         )
 
 
+def _repo_from_message(message: str) -> str | None:
+    prefix = "[Current repository: "
+    if message.startswith(prefix):
+        end = message.find("]", len(prefix))
+        if end > len(prefix):
+            return message[len(prefix):end].strip() or None
+    return None
+
+
+def _trace_config(thread_id: str, message: str) -> dict:
+    repo = _repo_from_message(message)
+    metadata = {
+        "thread_id": thread_id,
+        "langsmith_project": LANGSMITH_PROJECT,
+        "langsmith_tracing_enabled": LANGSMITH_TRACING_ENABLED,
+    }
+    tags = ["repo-intel-agent", "cli", thread_id]
+    if repo:
+        metadata["repo"] = repo
+        tags.append(repo)
+    return {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": 25,
+        "callbacks": [token_usage_logger],
+        "run_name": "repo-intel-agent",
+        "metadata": metadata,
+        "tags": tags,
+    }
+
+
 def _interrupt_payload(result) -> dict | None:
     interrupts = (result or {}).get("__interrupt__") if isinstance(result, dict) else None
     if not interrupts:
@@ -131,11 +168,7 @@ def chat(agent, message: str, thread_id: str = "cli", approval_handler=None) -> 
     ({"action": "approve"/"reject"/"edit", ...}). Without a handler, pending
     tools are auto-rejected so non-interactive callers never hang.
     """
-    config = {
-        "configurable": {"thread_id": thread_id},
-        "recursion_limit": 25,
-        "callbacks": [token_usage_logger],
-    }
+    config = _trace_config(thread_id, message)
     try:
         before = len(agent.get_state(config).values.get("messages", []))
     except Exception:
@@ -151,7 +184,13 @@ def chat(agent, message: str, thread_id: str = "cli", approval_handler=None) -> 
         else:
             decision = {"action": "reject", "reason": "approval required but no handler provided"}
         logger.info("Approval decision for %s: %s", payload.get("tool"), decision)
-        result = agent.invoke(Command(resume=decision), config)
+        resume_config = dict(config)
+        resume_config["metadata"] = {
+            **config.get("metadata", {}),
+            "hitl_tool": payload.get("tool"),
+            "hitl_action": decision.get("action") if isinstance(decision, dict) else None,
+        }
+        result = agent.invoke(Command(resume=decision), resume_config)
     messages = result["messages"]
     tool_calls: list[str] = []
     for msg in messages[before:]:

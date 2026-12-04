@@ -160,6 +160,8 @@ def _default_model_call(prompt: str) -> str:
 
     from core.config import (
         GROQ_API_KEY,
+        LANGSMITH_PROJECT,
+        LANGSMITH_TRACING_ENABLED,
         MAX_CATEGORIZATION_TOKENS,
         MODEL_FALLBACK,
         MODEL_PRIMARY,
@@ -169,7 +171,18 @@ def _default_model_call(prompt: str) -> str:
                        max_tokens=MAX_CATEGORIZATION_TOKENS)
     fallback = ChatGroq(model=MODEL_FALLBACK, api_key=GROQ_API_KEY, temperature=0,
                         max_tokens=MAX_CATEGORIZATION_TOKENS)
-    resp = primary.with_fallbacks([fallback]).invoke(prompt)
+    resp = primary.with_fallbacks([fallback]).invoke(
+        prompt,
+        config={
+            "run_name": "issue-categorization",
+            "metadata": {
+                "component": "issue_analysis",
+                "langsmith_project": LANGSMITH_PROJECT,
+                "langsmith_tracing_enabled": LANGSMITH_TRACING_ENABLED,
+            },
+            "tags": ["repo-intel-agent", "issue-analysis"],
+        },
+    )
     content = resp.content
     if isinstance(content, list):
         return "\n".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
