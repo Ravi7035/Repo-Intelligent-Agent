@@ -5,6 +5,8 @@ from langchain_core.tools import tool
 
 from core.analysis import analyze_issues
 from core.github_client import GitHubClient, GitHubError
+from core.health import build_snapshot
+from core.reports import save_report
 
 MAX_TOOL_CHARS = 12000
 
@@ -99,6 +101,34 @@ def get_pull_request_info(repo: str, pr_number: int) -> str:
 
 
 @tool
+def get_repo_activity(repo: str, days: int = 30) -> str:
+    """Get a deterministic activity and health snapshot of a repository (owner/repo) over the last N days (default 30): commit activity, stale issues, PR flow, contributors, and a 0-100 health score with subscores. Does NOT save any files. Use for activity/health questions."""
+    try:
+        with GitHubClient.from_full_name(repo) as client:
+            snapshot = build_snapshot(client, days=days)
+        return json.dumps(snapshot, indent=2, default=str)[:MAX_TOOL_CHARS]
+    except (GitHubError, ValueError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:  # tool errors must reach the model, not crash the agent
+        return f"Error: unexpected failure: {exc}"
+
+
+@tool
+def generate_health_report(repo: str, days: int = 30) -> str:
+    """Generate and SAVE a full health report for a repository (owner/repo) over the last N days (default 30): deterministic health score, metrics, strengths/concerns, comparison with the previous saved report, written as Markdown + JSON files in the reports folder. Returns the snapshot plus the exact saved file paths. Use when the user asks for a health report."""
+    try:
+        with GitHubClient.from_full_name(repo) as client:
+            snapshot = build_snapshot(client, days=days)
+        saved = save_report(snapshot)
+        result = {**snapshot, **saved}
+        return json.dumps(result, indent=2, default=str)[:MAX_TOOL_CHARS]
+    except (GitHubError, ValueError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:  # tool errors must reach the model, not crash the agent
+        return f"Error: unexpected failure: {exc}"
+
+
+@tool
 def get_recent_commits(repo: str, limit: int = 10) -> str:
     """List recent commits of a repository (owner/repo): SHA, message, author, date."""
     return _run(repo, "list_commits", limit=limit)
@@ -121,6 +151,8 @@ TOOLS = [
     get_pull_request_changes,
     analyze_repo_issues,
     get_pull_request_info,
+    get_repo_activity,
+    generate_health_report,
     get_recent_commits,
     get_repo_contributors,
 ]

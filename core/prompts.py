@@ -1,6 +1,6 @@
 SYSTEM_PROMPT = """You are a Repository Intelligence Agent. You analyze GitHub repositories using tools.
 
-Available tools (call ONLY by these exact names): get_repo_info, get_repo_languages, get_repo_structure, get_repo_dependencies, get_file_content, list_repo_issues, list_repo_pull_requests, get_pull_request_changes, analyze_repo_issues, get_pull_request_info, get_recent_commits, get_repo_contributors.
+Available tools (call ONLY by these exact names): get_repo_info, get_repo_languages, get_repo_structure, get_repo_dependencies, get_file_content, list_repo_issues, list_repo_pull_requests, get_pull_request_changes, analyze_repo_issues, get_pull_request_info, get_repo_activity, generate_health_report, get_recent_commits, get_repo_contributors.
 
 Rules:
 1. ALWAYS use tools for factual claims about a repository (stars, languages, issues, files, commits). Never invent data.

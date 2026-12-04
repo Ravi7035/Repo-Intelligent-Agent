@@ -12,7 +12,9 @@ from core.tools import (
     MAX_TOOL_CHARS,
     TOOLS,
     analyze_repo_issues,
+    generate_health_report,
     get_pull_request_info,
+    get_repo_activity,
     get_repo_info,
 )
 
@@ -92,6 +94,39 @@ class TestTools(unittest.TestCase):
                 get_pull_request_info.invoke({"repo": "x", "pr_number": 1}).startswith("Error:")
             )
 
+    def test_get_repo_activity_tool(self):
+        ctx = make_client_mock()
+        fake = {"repo": {"full_name": "pallets/flask"}, "health": {"total": 80}}
+        with (
+            patch("core.tools.GitHubClient.from_full_name", return_value=ctx),
+            patch("core.tools.build_snapshot", return_value=fake) as mock_build,
+        ):
+            out = get_repo_activity.invoke({"repo": "pallets/flask", "days": 7})
+        self.assertEqual(json.loads(out), fake)
+        self.assertEqual(mock_build.call_args.kwargs["days"], 7)
+
+    def test_generate_health_report_tool_saves_and_returns_paths(self):
+        ctx = make_client_mock()
+        fake_snapshot = {"repo": {"full_name": "pallets/flask"}, "health": {"total": 80}}
+        fake_saved = {"trend": None, "markdown_path": "reports/x.md", "json_path": "reports/x.json"}
+        with (
+            patch("core.tools.GitHubClient.from_full_name", return_value=ctx),
+            patch("core.tools.build_snapshot", return_value=fake_snapshot),
+            patch("core.tools.save_report", return_value=fake_saved) as mock_save,
+        ):
+            out = generate_health_report.invoke({"repo": "pallets/flask"})
+        data = json.loads(out)
+        self.assertEqual(data["markdown_path"], "reports/x.md")
+        self.assertEqual(data["health"]["total"], 80)
+        mock_save.assert_called_once_with(fake_snapshot)
+
+    def test_health_tools_error_becomes_string(self):
+        with patch(
+            "core.tools.GitHubClient.from_full_name", side_effect=ValueError("bad repo")
+        ):
+            self.assertTrue(get_repo_activity.invoke({"repo": "x"}).startswith("Error:"))
+            self.assertTrue(generate_health_report.invoke({"repo": "x"}).startswith("Error:"))
+
     def test_tool_names_match_system_prompt(self):
         names = {t.name for t in TOOLS}
         self.assertEqual(
@@ -107,6 +142,8 @@ class TestTools(unittest.TestCase):
                 "get_pull_request_changes",
                 "analyze_repo_issues",
                 "get_pull_request_info",
+                "get_repo_activity",
+                "generate_health_report",
                 "get_recent_commits",
                 "get_repo_contributors",
             },
