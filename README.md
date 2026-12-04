@@ -42,6 +42,7 @@ Important design choices:
   - Community & basics: 20 points
 - Trend comparison between saved health reports (score, stars, forks, open issues, commits, contributors).
 - Saved reports in `reports/` as Markdown + JSON.
+- Optional LangSmith Cloud tracing (opt-in) for the full agent run, model calls, tools, nested issue analysis, and HITL decisions.
 - Optional GitHub response cache in `cache/` (15-minute TTL).
 
 ## Requirements
@@ -49,6 +50,7 @@ Important design choices:
 - Python 3.10 or newer (developed and tested with Python 3.12 on Windows).
 - A Groq API key from <https://console.groq.com>.
 - Optional: a GitHub personal access token for higher GitHub API rate limits.
+- Optional: a LangSmith API key if you want cloud tracing.
 
 ## Setup
 
@@ -72,6 +74,12 @@ Fill in:
 ```dotenv
 GROQ_API_KEY=your_groq_api_key_here
 GITHUB_TOKEN=
+
+# Optional LangSmith Cloud tracing (opt-in)
+LANGSMITH_TRACING=false
+LANGSMITH_API_KEY=
+LANGSMITH_PROJECT=repo-intel-agent
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
 ```
 
 Notes:
@@ -175,6 +183,25 @@ Or start with approvals disabled:
 
 Toggling rebuilds the agent with the same in-memory checkpointer, so conversation history is preserved. A paused approval does not survive closing the CLI because the checkpointer is in-process.
 
+## LangSmith tracing (optional)
+
+Tracing is **off by default**. Enable it only if you want LangSmith Cloud to receive your prompts and tool outputs.
+
+1. Create an API key in LangSmith and set it in `.env`:
+   ```dotenv
+   LANGSMITH_TRACING=true
+   LANGSMITH_API_KEY=your_langsmith_api_key_here
+   LANGSMITH_PROJECT=repo-intel-agent
+   LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+   ```
+2. Start the CLI as usual:
+   ```powershell
+   .venv\Scripts\python.exe -m interfaces.cli.main pallets/flask
+   ```
+3. Run a turn (for example `/issues 3`), then open the `repo-intel-agent` project in LangSmith. Each turn is one parent run named `repo-intel-agent` with metadata/tags for the repository, thread, and HITL decision, and child runs for Groq model calls and GitHub tools. Issue analysis adds a nested `issue-categorization` run.
+
+Set `LANGSMITH_TRACING=false`, remove `LANGSMITH_API_KEY`, or omit both to keep runs local. Do not enable tracing for repositories whose contents you cannot send to LangSmith Cloud.
+
 ## Tools exposed to the agent
 
 The agent can call these read-only tools:
@@ -215,7 +242,7 @@ Run the offline mocked test suite from the project root:
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The suite covers the GitHub client, issue analysis, health scoring, report generation, tools, agent prompt/pre-model behavior, CLI commands, and HITL approval decisions without requiring network access or API keys.
+The suite covers the GitHub client, issue analysis, health scoring, report generation, tools, agent prompt/pre-model behavior, CLI commands, HITL approval decisions, and LangSmith trace configuration without requiring network access or API keys.
 
 For a live model check:
 
@@ -234,7 +261,7 @@ Live CLI verification should include at least:
 
 ```text
 core/
-  agent.py          LangGraph agent, token-usage logging, stale-result pruning
+  agent.py          LangGraph agent, LangSmith trace metadata, token logging, stale-result pruning
   analysis.py       Issue categorization, severity, duplicate detection
   config.py         Central configuration and size limits
   github_client.py  GitHub REST client with cache and error handling
@@ -277,6 +304,10 @@ The agent should acknowledge the rejection and answer with the information it al
 
 EOF or Ctrl+C at the approval prompt is treated as a rejection. The conversation continues instead of hanging.
 
+### LangSmith traces do not appear
+
+Confirm `LANGSMITH_TRACING=true` **and** a non-empty `LANGSMITH_API_KEY` are set in `.env`, then restart the CLI so the configuration is reloaded. Check the configured `LANGSMITH_PROJECT` name in LangSmith, and review the privacy note in the LangSmith section before enabling tracing for sensitive repositories.
+
 ## Limitations
 
 - Read-only by design: no issue creation, comments, reviews, merges, or code edits.
@@ -284,3 +315,4 @@ EOF or Ctrl+C at the approval prompt is treated as a rejection. The conversation
 - Issue, PR, commit, and contributor metrics use bounded samples (most recently updated items); reports list these caveats explicitly.
 - Issue duplicate detection is lexical (title/body similarity), not semantic/embedding-based.
 - Groq free/on-demand quotas can still throttle rapid heavy commands.
+- LangSmith tracing is opt-in and sends full prompts/tool outputs to LangSmith Cloud when enabled.
