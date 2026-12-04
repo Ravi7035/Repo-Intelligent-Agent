@@ -11,11 +11,15 @@ from core.prompts import SYSTEM_PROMPT
 from core.tools import (
     MAX_TOOL_CHARS,
     TOOLS,
+    _dump,
     analyze_repo_issues,
     generate_health_report,
+    get_pull_request_changes,
     get_pull_request_info,
     get_repo_activity,
     get_repo_info,
+    get_repo_structure,
+    list_repo_issues,
 )
 
 
@@ -126,6 +130,65 @@ class TestTools(unittest.TestCase):
         ):
             self.assertTrue(get_repo_activity.invoke({"repo": "x"}).startswith("Error:"))
             self.assertTrue(generate_health_report.invoke({"repo": "x"}).startswith("Error:"))
+
+    def test_dump_trims_structure_and_stays_valid_json(self):
+        big = {"items": [{"n": i, "body": "x" * 1000} for i in range(30)]}
+        out = _dump(big, max_chars=2000)
+        self.assertLessEqual(len(out), 2000)
+        parsed = json.loads(out)  # must not be cut mid-string
+        self.assertTrue(parsed["truncated"])
+        self.assertLess(len(parsed["items"]), 30)
+
+    def test_structure_tool_returns_paths_only(self):
+        ctx = make_client_mock(get_tree={
+            "branch": "main", "total_entries": 2, "truncated": False,
+            "entries": [{"path": "a.py", "type": "blob", "size": 10},
+                        {"path": "src", "type": "tree", "size": None}],
+        })
+        with patch("core.tools.GitHubClient.from_full_name", return_value=ctx):
+            out = get_repo_structure.invoke({"repo": "pallets/flask"})
+        self.assertEqual(json.loads(out)["paths"], ["a.py", "src"])
+
+    def test_list_issues_tool_uses_body_excerpt(self):
+        ctx = make_client_mock(list_issues=[
+            {"number": 1, "title": "t", "body": "y" * 1000, "labels": []}])
+        with patch("core.tools.GitHubClient.from_full_name", return_value=ctx):
+            out = list_repo_issues.invoke({"repo": "pallets/flask"})
+        item = json.loads(out)[0]
+        self.assertNotIn("body", item)
+        self.assertEqual(len(item["body_excerpt"]), 300)
+
+    def test_pr_changes_drop_duplicated_combined_patch(self):
+        ctx = make_client_mock(get_pr_files={
+            "number": 7, "files_changed": 1,
+            "files": [{"filename": "a.py", "status": "modified", "additions": 1,
+                       "deletions": 0, "patch": "p" * 5000}],
+            "combined_patch": "p" * 5000,
+        })
+        with patch("core.tools.GitHubClient.from_full_name", return_value=ctx):
+            out = get_pull_request_changes.invoke({"repo": "pallets/flask", "pr_number": 7})
+        data = json.loads(out)
+        self.assertNotIn("combined_patch", data)
+        self.assertNotIn("combined_patch", json.dumps(data))
+        self.assertEqual(len(data["files"][0]["patch"]), 1200)
+        self.assertTrue(data["files"][0]["patch_truncated"])
+
+    def test_health_report_tool_returns_summary_not_full_snapshot(self):
+        ctx = make_client_mock()
+        fake_snapshot = {"repo": {"full_name": "pallets/flask"}, "health": {"total": 80},
+                         "metrics": {}, "activity": {"recent_commits": [1, 2, 3]},
+                         "languages": {"Python": 99}}
+        fake_saved = {"trend": None, "markdown_path": "reports/x.md", "json_path": "reports/x.json"}
+        with (
+            patch("core.tools.GitHubClient.from_full_name", return_value=ctx),
+            patch("core.tools.build_snapshot", return_value=fake_snapshot),
+            patch("core.tools.save_report", return_value=fake_saved),
+        ):
+            out = generate_health_report.invoke({"repo": "pallets/flask"})
+        data = json.loads(out)
+        self.assertNotIn("activity", data)
+        self.assertNotIn("languages", data)
+        self.assertEqual(data["markdown_path"], "reports/x.md")
 
     def test_tool_names_match_system_prompt(self):
         names = {t.name for t in TOOLS}
