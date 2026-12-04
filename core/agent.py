@@ -6,7 +6,7 @@ from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
 
-from core.config import GROQ_API_KEY, MODEL_PRIMARY
+from core.config import GROQ_API_KEY, MODEL_FALLBACK, MODEL_PRIMARY
 from core.prompts import SYSTEM_PROMPT
 from core.tools import TOOLS
 
@@ -17,12 +17,20 @@ def build_agent():
     """Create the LangGraph ReAct agent with in-memory conversation state."""
     if not GROQ_API_KEY or GROQ_API_KEY == "your_groq_api_key_here":
         raise RuntimeError("GROQ_API_KEY is not set in .env")
-    llm = ChatGroq(
+    primary = ChatGroq(
         model=MODEL_PRIMARY,
         api_key=GROQ_API_KEY,
         temperature=0,
         max_tokens=4096,
     )
+    fallback = ChatGroq(
+        model=MODEL_FALLBACK,
+        api_key=GROQ_API_KEY,
+        temperature=0,
+        max_tokens=4096,
+    )
+    # If the primary model fails (rate limit / model error), retry on fallback.
+    llm = primary.with_fallbacks([fallback])
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*create_react_agent has been moved.*")
         return create_react_agent(
@@ -32,7 +40,7 @@ def build_agent():
 
 def chat(agent, message: str, thread_id: str = "cli") -> tuple[str, list[str]]:
     """Send one message; return (reply_text, tool_calls_made_this_turn)."""
-    config = {"configurable": {"thread_id": thread_id}}
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
     try:
         before = len(agent.get_state(config).values.get("messages", []))
     except Exception:

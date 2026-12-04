@@ -25,12 +25,21 @@ Example questions:
 """
 
 
+def is_valid_repo(name: str | None) -> bool:
+    if not name:
+        return False
+    parts = name.strip().split("/")
+    return len(parts) == 2 and all(p.strip() and not any(c.isspace() for c in p) for p in parts)
+
+
 def main() -> int:
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     repo = sys.argv[1] if len(sys.argv) > 1 else None
-    if repo and "/" not in repo:
+    if repo and not is_valid_repo(repo):
         print(f"Invalid repo format: {repo!r} (expected owner/repo)")
         return 2
+    thread_id = "cli-1"
+    thread_counter = 1
     print(BANNER)
     if repo:
         print(f"Current repository: {repo}\n")
@@ -58,8 +67,11 @@ def main() -> int:
             continue
         if user.lower().startswith("/repo"):
             parts = user.split(maxsplit=1)
-            if len(parts) == 2 and "/" in parts[1]:
+            if len(parts) == 2 and is_valid_repo(parts[1]):
                 repo = parts[1].strip()
+                # Fresh thread so prior repo's history doesn't bleed in.
+                thread_counter += 1
+                thread_id = f"cli-{thread_counter}"
                 print(f"Current repository: {repo}")
             else:
                 print("Usage: /repo owner/repo")
@@ -67,7 +79,7 @@ def main() -> int:
 
         message = f"[Current repository: {repo}]\n{user}" if repo else user
         try:
-            reply, tool_calls = chat(agent, message)
+            reply, tool_calls = chat(agent, message, thread_id=thread_id)
         except Exception as exc:
             print(f"Agent error: {exc}\n")
             continue

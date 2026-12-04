@@ -1,0 +1,89 @@
+"""Phase 2 agent tests (mocked LLM/graph, no internet, no API calls).
+
+Run: .venv\\Scripts\\python.exe -m unittest discover -s tests -v
+"""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import core.agent as agent_module
+from core.agent import build_agent, chat
+from core.config import MODEL_FALLBACK, MODEL_PRIMARY
+
+
+def msg(content, tool_calls=None):
+    return SimpleNamespace(content=content, tool_calls=tool_calls or [])
+
+
+class StubAgent:
+    def __init__(self, prior, new):
+        self._prior, self._new = prior, new
+        self.invoke_config = None
+
+    def get_state(self, config):
+        return SimpleNamespace(values={"messages": self._prior})
+
+    def invoke(self, payload, config):
+        self.invoke_config = config
+        return {"messages": self._prior + self._new}
+
+
+class TestChat(unittest.TestCase):
+    def test_reply_and_tool_calls_reported(self):
+        prior = [msg("old")]
+        new = [
+            msg("", [{"name": "get_repo_info", "args": {"repo": "pallets/flask"}}]),
+            msg("Flask has many stars."),
+        ]
+        stub = StubAgent(prior, new)
+        reply, tools = chat(stub, "overview?")
+        self.assertEqual(reply, "Flask has many stars.")
+        self.assertEqual(tools, ["get_repo_info({'repo': 'pallets/flask'})"])
+        self.assertEqual(stub.invoke_config["configurable"]["thread_id"], "cli")
+        self.assertEqual(stub.invoke_config["recursion_limit"], 25)
+
+    def test_content_blocks_joined(self):
+        stub = StubAgent([], [msg([{"text": "line1"}, {"text": "line2"}])])
+        reply, tools = chat(stub, "hi")
+        self.assertEqual(reply, "line1\nline2")
+        self.assertEqual(tools, [])
+
+    def test_thread_id_passed_through(self):
+        stub = StubAgent([], [msg("ok")])
+        chat(stub, "hi", thread_id="cli-3")
+        self.assertEqual(stub.invoke_config["configurable"]["thread_id"], "cli-3")
+
+
+class TestBuildAgent(unittest.TestCase):
+    def test_missing_key_raises(self):
+        with patch.object(agent_module, "GROQ_API_KEY", ""):
+            with self.assertRaises(RuntimeError):
+                build_agent()
+
+    def test_primary_with_fallback_and_react_agent(self):
+        primary, fallback = MagicMock(), MagicMock()
+        llm_chain = MagicMock()
+        primary.with_fallbacks.return_value = llm_chain
+        sentinel = object()
+        with (
+            patch.object(agent_module, "GROQ_API_KEY", "test-key"),
+            patch.object(agent_module, "ChatGroq", side_effect=[primary, fallback]) as mock_groq,
+            patch.object(agent_module, "create_react_agent", return_value=sentinel) as mock_create,
+            patch.object(agent_module, "MemorySaver", return_value=MagicMock()) as mock_saver,
+        ):
+            result = build_agent()
+        self.assertIs(result, sentinel)
+        models = [c.kwargs["model"] for c in mock_groq.call_args_list]
+        self.assertEqual(models, [MODEL_PRIMARY, MODEL_FALLBACK])
+        self.assertTrue(all(c.kwargs["temperature"] == 0 for c in mock_groq.call_args_list))
+        primary.with_fallbacks.assert_called_once_with([fallback])
+        args, kwargs = mock_create.call_args
+        self.assertIs(args[0], llm_chain)
+        self.assertIs(args[1], agent_module.TOOLS)
+        self.assertEqual(kwargs["prompt"], agent_module.SYSTEM_PROMPT)
+        self.assertIn("checkpointer", kwargs)
+        mock_saver.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()

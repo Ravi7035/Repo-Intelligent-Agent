@@ -10,8 +10,8 @@ MAX_TOOL_CHARS = 12000
 
 def _run(repo: str, fn_name: str, **kwargs) -> str:
     try:
-        client = GitHubClient.from_full_name(repo)
-        result = getattr(client, fn_name)(**kwargs)
+        with GitHubClient.from_full_name(repo) as client:
+            result = getattr(client, fn_name)(**kwargs)
         text = json.dumps(result, indent=2, default=str)
         return text[:MAX_TOOL_CHARS]
     except (GitHubError, ValueError) as exc:

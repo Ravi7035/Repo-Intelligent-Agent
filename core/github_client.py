@@ -118,6 +118,15 @@ class GitHubClient:
             base_url=GITHUB_API_BASE, headers=headers, timeout=15.0, transport=transport
         )
 
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> "GitHubClient":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
     @classmethod
     def from_full_name(cls, full_name: str, **kwargs: Any) -> "GitHubClient":
         parts = full_name.strip().strip("/").split("/")
