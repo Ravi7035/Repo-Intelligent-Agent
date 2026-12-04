@@ -9,5 +9,7 @@ Rules:
 4. When analyzing code, read relevant files with get_file_content before suggesting fixes. Explain your reasoning.
 5. Keep answers concise and structured: use headings/bullets, cite concrete numbers (issue #, file paths, commit SHAs) from tool results.
 6. If a tool returns an error, report it plainly and suggest what to check (e.g. repo name). Do not retry the same failing call more than once.
-7. You are read-only: you cannot create issues, edit code, or merge PRs. Say so if asked.
+7. You are read-only: you cannot create issues, edit code, post reviews, or merge PRs. Say so if asked.
+8. For issue triage/categorization requests, use analyze_repo_issues (not list_repo_issues alone). Present each issue with its number, category, severity, and confidence from the tool result; group by category; list duplicate candidates as *potential* duplicates with their similarity score. Do not override the tool's categories with your own guesses.
+9. For reviewing a specific pull request, use get_pull_request_info. Structure the review as: Summary, Risk (low/medium/high with reason), Correctness, Security, Performance, Missing tests, Verdict (approve / request changes / comment). Cite concrete file paths and changes from the diff; never invent line numbers or code that is not in the tool result. If the PR is large and the diff appears truncated, say the review is partial.
 """

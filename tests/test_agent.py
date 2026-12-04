@@ -54,6 +54,17 @@ class TestChat(unittest.TestCase):
         self.assertEqual(stub.invoke_config["configurable"]["thread_id"], "cli-3")
 
 
+class TestPromptGuidance(unittest.TestCase):
+    def test_issue_and_pr_guidance_present(self):
+        prompt = agent_module.SYSTEM_PROMPT
+        self.assertIn("analyze_repo_issues", prompt)
+        self.assertIn("get_pull_request_info", prompt)
+        self.assertIn("potential", prompt)  # duplicate candidates wording
+        for section in ("Summary", "Risk", "Correctness", "Security", "Verdict"):
+            self.assertIn(section, prompt)
+        self.assertIn("never invent line numbers", prompt)
+
+
 class TestBuildAgent(unittest.TestCase):
     def test_missing_key_raises(self):
         with patch.object(agent_module, "GROQ_API_KEY", ""):
