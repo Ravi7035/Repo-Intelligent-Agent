@@ -172,6 +172,11 @@ class TestPromptGuidance(unittest.TestCase):
         self.assertIn("EXACTLY as given", prompt)
         self.assertIn("markdown_path", prompt)
 
+    def test_rejection_guidance_present(self):
+        prompt = agent_module.SYSTEM_PROMPT
+        self.assertIn("rejected by the user", prompt)
+        self.assertIn("do NOT retry that tool", prompt)
+
 
 class TestBuildAgent(unittest.TestCase):
     def test_missing_key_raises(self):
