@@ -4,8 +4,10 @@ Run from project root:
     .venv\Scripts\python.exe -m interfaces.cli.main [owner/repo]
     .venv\Scripts\python.exe -m interfaces.cli.main pallets/flask
 
-Commands inside chat: /repo owner/repo, /issues [limit], /review <pr>, /activity [days], /health [days], /help, /exit
+Commands inside chat: /repo owner/repo, /issues [limit], /review <pr>, /activity [days], /health [days], /hitl [on|off], /help, /exit
+Start with --no-hitl to disable tool approval prompts.
 """
+import json
 import logging
 import sys
 
@@ -13,10 +15,12 @@ import sys
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
+
 from core.agent import build_agent, chat  # noqa: E402
 
 BANNER = """Repository Intelligence Agent (Groq: gpt-oss-120b, LangGraph)
-Commands: /repo owner/repo  switch repository | /issues [limit]  categorize issues | /review <pr>  review a PR | /activity [days]  activity snapshot | /health [days]  save health report | /help | /exit
+Commands: /repo owner/repo  switch repository | /issues [limit]  categorize issues | /review <pr>  review a PR | /activity [days]  activity snapshot | /health [days]  save health report | /hitl [on|off]  tool approvals | /help | /exit
 Example questions:
   - Give me an overview and health summary of this repo
   - What languages and dependencies does it use?
@@ -32,9 +36,63 @@ def is_valid_repo(name: str | None) -> bool:
     return len(parts) == 2 and all(p.strip() and not any(c.isspace() for c in p) for p in parts)
 
 
+def _coerce_value(raw: str, original):
+    """Coerce an edited argument string back to the original's type."""
+    if isinstance(original, bool):
+        return raw.strip().lower() in ("true", "yes", "1", "on")
+    if isinstance(original, int):
+        try:
+            return int(raw)
+        except ValueError:
+            return raw
+    if isinstance(original, float):
+        try:
+            return float(raw)
+        except ValueError:
+            return raw
+    if isinstance(original, (list, dict)):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return original
+    return raw
+
+
+def prompt_approval(payload: dict, input_fn=input) -> dict:
+    """Ask the human to approve, reject, or edit one pending tool call."""
+    tool = payload.get("tool", "?")
+    args = payload.get("args") or {}
+    print(f"\n[Approval required] Tool: {tool}")
+    print(f"Arguments: {json.dumps(args, indent=2, default=str)}")
+    try:
+        while True:
+            choice = input_fn("Approve this tool call? [a]pprove / [r]eject / [e]dit: ").strip().lower()
+            if choice in ("a", "approve", "y", "yes"):
+                return {"action": "approve"}
+            if choice in ("r", "reject", "n", "no"):
+                reason = input_fn("Reason (optional): ").strip()
+                return {"action": "reject", "reason": reason}
+            if choice in ("e", "edit"):
+                edited = {}
+                for key, value in args.items():
+                    raw = input_fn(f"  {key} [{value}]: ")
+                    if raw.strip() == "":
+                        continue
+                    edited[key] = _coerce_value(raw, value)
+                print(f"Edited arguments: {json.dumps(edited, default=str)}")
+                return {"action": "edit", "args": edited}
+            print("Please enter a, r, or e.")
+    except (EOFError, KeyboardInterrupt):
+        print("\nApproval prompt closed; rejecting tool call.")
+        return {"action": "reject", "reason": "approval prompt closed by user"}
+
+
 def main() -> int:
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
-    repo = sys.argv[1] if len(sys.argv) > 1 else None
+    argv = sys.argv[1:]
+    hitl_enabled = "--no-hitl" not in argv
+    positional = [a for a in argv if not a.startswith("--")]
+    repo = positional[0] if positional else None
     if repo and not is_valid_repo(repo):
         print(f"Invalid repo format: {repo!r} (expected owner/repo)")
         return 2
@@ -45,12 +103,18 @@ def main() -> int:
         print(f"Current repository: {repo}\n")
     else:
         print("No repository selected. Start with: /repo owner/repo\n")
+    print(f"Human-in-the-loop tool approvals: {'ON' if hitl_enabled else 'OFF'} (/hitl to toggle)\n")
 
+    # Shared checkpointer: rebuilding the agent (HITL toggle) keeps history.
+    checkpointer = MemorySaver()
     try:
-        agent = build_agent()
+        agent = build_agent(hitl=hitl_enabled, checkpointer=checkpointer)
     except RuntimeError as exc:
         print(f"Error: {exc}")
         return 1
+
+    def approval_handler(payload):
+        return prompt_approval(payload)
 
     while True:
         try:
@@ -64,6 +128,27 @@ def main() -> int:
             break
         if user.lower() == "/help":
             print(BANNER)
+            continue
+        if user.lower().split(maxsplit=1)[0] == "/hitl":
+            parts = user.lower().split()
+            if len(parts) == 1 or (len(parts) == 2 and parts[1] == "status"):
+                print(f"Human-in-the-loop tool approvals are {'ON' if hitl_enabled else 'OFF'}.")
+                continue
+            if len(parts) == 2 and parts[1] in ("on", "off"):
+                want = parts[1] == "on"
+                if want == hitl_enabled:
+                    print(f"HITL approvals already {'ON' if want else 'OFF'}.")
+                    continue
+                try:
+                    agent = build_agent(hitl=want, checkpointer=checkpointer)
+                except Exception as exc:
+                    print(f"Could not toggle HITL: {exc}")
+                    continue
+                hitl_enabled = want
+                print(f"Human-in-the-loop tool approvals: {'ON' if want else 'OFF'} "
+                      "(conversation history preserved)")
+                continue
+            print("Usage: /hitl [on|off]")
             continue
         if user.lower().startswith("/repo"):
             parts = user.split(maxsplit=1)
@@ -154,7 +239,9 @@ def main() -> int:
 
         message = f"[Current repository: {repo}]\n{user}" if repo else user
         try:
-            reply, tool_calls = chat(agent, message, thread_id=thread_id)
+            reply, tool_calls = chat(
+                agent, message, thread_id=thread_id, approval_handler=approval_handler
+            )
         except Exception as exc:
             print(f"Agent error: {exc}\n")
             continue

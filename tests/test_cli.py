@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-from interfaces.cli.main import is_valid_repo, main
+from interfaces.cli.main import is_valid_repo, main, prompt_approval
 
 
 class TestIsValidRepo(unittest.TestCase):
@@ -31,6 +31,45 @@ def run_cli(argv, stdin_text):
     ):
         code = main()
     return code, out.getvalue(), chat_fn
+
+
+def scripted_input(lines):
+    iterator = iter(lines)
+
+    def _input(prompt=""):
+        try:
+            return next(iterator)
+        except StopIteration:
+            raise EOFError
+
+    return _input
+
+
+class TestPromptApproval(unittest.TestCase):
+    PAYLOAD = {"type": "tool_approval", "tool": "get_recent_commits",
+               "args": {"repo": "a/b", "limit": 10}}
+
+    def ask(self, lines):
+        with patch.object(sys, "stdout", new_callable=io.StringIO):
+            return prompt_approval(self.PAYLOAD, input_fn=scripted_input(lines))
+
+    def test_approve(self):
+        self.assertEqual(self.ask(["a"]), {"action": "approve"})
+
+    def test_reject_with_reason(self):
+        self.assertEqual(self.ask(["r", "too slow"]),
+                         {"action": "reject", "reason": "too slow"})
+
+    def test_edit_coerces_types_and_keeps_blank(self):
+        out = self.ask(["e", "", "3"])
+        self.assertEqual(out, {"action": "edit", "args": {"limit": 3}})
+
+    def test_invalid_then_approve(self):
+        self.assertEqual(self.ask(["x", "a"]), {"action": "approve"})
+
+    def test_eof_rejects(self):
+        out = self.ask([])
+        self.assertEqual(out["action"], "reject")
 
 
 class TestCli(unittest.TestCase):
@@ -123,6 +162,38 @@ class TestCli(unittest.TestCase):
         self.assertIn("Usage: /health [days 1-365]", out)
         self.assertIn("Usage: /activity [days 1-365]", out)
         chat_fn.assert_not_called()
+
+    def test_hitl_toggle_rebuilds_with_same_checkpointer(self):
+        build_mock = MagicMock(return_value=object())
+        with (
+            patch.object(sys, "argv", ["main", "pallets/flask"]),
+            patch("interfaces.cli.main.build_agent", build_mock),
+            patch("interfaces.cli.main.chat", return_value=("ok", [])),
+            patch.object(sys, "stdin", io.StringIO("/hitl off\n/hitl\n/exit\n")),
+            patch.object(sys, "stdout", new_callable=io.StringIO) as out,
+        ):
+            code = main()
+        self.assertEqual(code, 0)
+        hitl_values = [c.kwargs["hitl"] for c in build_mock.call_args_list]
+        self.assertEqual(hitl_values, [True, False])
+        checkpointers = [c.kwargs["checkpointer"] for c in build_mock.call_args_list]
+        self.assertIs(checkpointers[0], checkpointers[1])  # history preserved
+        self.assertIn("approvals are OFF", out.getvalue())
+
+    def test_no_hitl_startup_flag(self):
+        build_mock = MagicMock(return_value=object())
+        with (
+            patch.object(sys, "argv", ["main", "--no-hitl", "pallets/flask"]),
+            patch("interfaces.cli.main.build_agent", build_mock),
+            patch.object(sys, "stdin", io.StringIO("/exit\n")),
+            patch.object(sys, "stdout", new_callable=io.StringIO),
+        ):
+            self.assertEqual(main(), 0)
+        self.assertFalse(build_mock.call_args.kwargs["hitl"])
+
+    def test_chat_receives_approval_handler(self):
+        _, _, chat_fn = run_cli(["main", "pallets/flask"], "hello\n/exit\n")
+        self.assertTrue(callable(chat_fn.call_args.kwargs["approval_handler"]))
 
     def test_agent_error_does_not_crash(self):
         with (
