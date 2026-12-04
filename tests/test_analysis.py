@@ -7,6 +7,7 @@ import unittest
 
 from core.analysis import (
     analyze_issues,
+    build_categorization_prompt,
     categorize_issues,
     find_duplicates,
     heuristic_categorize,
@@ -105,6 +106,10 @@ class TestCategorize(unittest.TestCase):
         self.assertEqual(result["count"], 2)
         self.assertEqual(sum(result["category_counts"].values()), 2)
         self.assertIn("duplicate_candidates", result)
+
+    def test_categorization_prompt_caps_body_excerpt(self):
+        prompt = build_categorization_prompt([issue(1, "t", body="b" * 5000)])
+        self.assertNotIn("b" * 401, prompt)
 
     def test_empty(self):
         self.assertEqual(categorize_issues([], model_call=lambda p: "[]"), [])

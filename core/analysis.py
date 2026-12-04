@@ -106,7 +106,7 @@ def find_duplicates(issues: list[dict], threshold: float = 0.6) -> list[dict]:
 def build_categorization_prompt(issues: list[dict]) -> str:
     payload = [{
         "number": i["number"], "title": i.get("title", ""),
-        "labels": i.get("labels", []), "body": (i.get("body") or "")[:800],
+        "labels": i.get("labels", []), "body": (i.get("body") or "")[:400],
     } for i in issues]
     return (
         "Classify each GitHub issue. Reply with ONLY a JSON array, one object per issue: "
@@ -158,10 +158,17 @@ def parse_categorization(raw: str, issues: list[dict]) -> list[dict]:
 def _default_model_call(prompt: str) -> str:
     from langchain_groq import ChatGroq
 
-    from core.config import GROQ_API_KEY, MODEL_FALLBACK, MODEL_PRIMARY
+    from core.config import (
+        GROQ_API_KEY,
+        MAX_CATEGORIZATION_TOKENS,
+        MODEL_FALLBACK,
+        MODEL_PRIMARY,
+    )
 
-    primary = ChatGroq(model=MODEL_PRIMARY, api_key=GROQ_API_KEY, temperature=0, max_tokens=4096)
-    fallback = ChatGroq(model=MODEL_FALLBACK, api_key=GROQ_API_KEY, temperature=0, max_tokens=4096)
+    primary = ChatGroq(model=MODEL_PRIMARY, api_key=GROQ_API_KEY, temperature=0,
+                       max_tokens=MAX_CATEGORIZATION_TOKENS)
+    fallback = ChatGroq(model=MODEL_FALLBACK, api_key=GROQ_API_KEY, temperature=0,
+                        max_tokens=MAX_CATEGORIZATION_TOKENS)
     resp = primary.with_fallbacks([fallback]).invoke(prompt)
     content = resp.content
     if isinstance(content, list):
