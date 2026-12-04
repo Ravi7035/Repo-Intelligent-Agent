@@ -2,6 +2,7 @@
 import logging
 import warnings
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
@@ -11,6 +12,33 @@ from core.prompts import SYSTEM_PROMPT
 from core.tools import TOOLS
 
 logger = logging.getLogger(__name__)
+
+
+class TokenUsageLogger(BaseCallbackHandler):
+    """Log an estimated token size for each Groq request (no content logged)."""
+
+    def on_chat_model_start(self, serialized, messages, **kwargs):
+        count = 0
+        chars = 0
+        for batch in messages or []:
+            for msg in batch or []:
+                count += 1
+                content = getattr(msg, "content", "")
+                if isinstance(content, list):
+                    content = " ".join(
+                        str(p.get("text", "")) if isinstance(p, dict) else str(p)
+                        for p in content
+                    )
+                chars += len(str(content))
+                for call in getattr(msg, "tool_calls", None) or []:
+                    chars += len(str(call))
+        logger.info(
+            "Groq request estimate: %d messages, %d chars (~%d tokens, excl. tool schemas)",
+            count, chars, chars // 4,
+        )
+
+
+token_usage_logger = TokenUsageLogger()
 
 
 def build_agent():
@@ -40,7 +68,11 @@ def build_agent():
 
 def chat(agent, message: str, thread_id: str = "cli") -> tuple[str, list[str]]:
     """Send one message; return (reply_text, tool_calls_made_this_turn)."""
-    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": 25,
+        "callbacks": [token_usage_logger],
+    }
     try:
         before = len(agent.get_state(config).values.get("messages", []))
     except Exception:

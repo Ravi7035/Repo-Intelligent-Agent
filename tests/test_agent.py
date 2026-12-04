@@ -54,6 +54,17 @@ class TestChat(unittest.TestCase):
         self.assertEqual(stub.invoke_config["configurable"]["thread_id"], "cli-3")
 
 
+class TestTokenUsageLogger(unittest.TestCase):
+    def test_logs_estimated_size_without_content(self):
+        handler = agent_module.TokenUsageLogger()
+        messages = [[msg("hello world"), msg("x" * 400)]]
+        with self.assertLogs("core.agent", level="INFO") as logs:
+            handler.on_chat_model_start({}, messages)
+        self.assertIn("2 messages", logs.output[0])
+        self.assertIn("411 chars", logs.output[0])
+        self.assertNotIn("hello world", logs.output[0])
+
+
 class TestPromptGuidance(unittest.TestCase):
     def test_issue_and_pr_guidance_present(self):
         prompt = agent_module.SYSTEM_PROMPT
