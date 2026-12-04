@@ -71,6 +71,35 @@ class TestCli(unittest.TestCase):
         self.assertIn("Usage: /repo owner/repo", out)
         chat_fn.assert_not_called()
 
+    def test_issues_command_dispatches_analysis(self):
+        code, out, chat_fn = run_cli(["main", "pallets/flask"], "/issues 5\n/exit\n")
+        self.assertEqual(code, 0)
+        message = chat_fn.call_args.args[1]
+        self.assertIn("analyze_repo_issues", message)
+        self.assertIn("limit 5", message)
+        self.assertTrue(message.startswith("[Current repository: pallets/flask]"))
+
+    def test_review_command_dispatches_pr_review(self):
+        code, out, chat_fn = run_cli(["main", "pallets/flask"], "/review 42\n/exit\n")
+        self.assertEqual(code, 0)
+        message = chat_fn.call_args.args[1]
+        self.assertIn("pull request #42", message)
+        self.assertIn("get_pull_request_info", message)
+
+    def test_issues_and_review_require_repo(self):
+        code, out, chat_fn = run_cli(["main"], "/issues\n/review 3\n/exit\n")
+        self.assertEqual(code, 0)
+        # 1 from the startup banner (no repo) + 1 per rejected command.
+        self.assertEqual(out.count("No repository selected"), 3)
+        chat_fn.assert_not_called()
+
+    def test_review_invalid_number_shows_usage(self):
+        code, out, chat_fn = run_cli(["main", "pallets/flask"], "/review abc\n/review 0\n/issues 99\n/exit\n")
+        self.assertEqual(code, 0)
+        self.assertIn("Usage: /review <pr-number>", out)
+        self.assertIn("Usage: /issues [limit 1-30]", out)
+        chat_fn.assert_not_called()
+
     def test_agent_error_does_not_crash(self):
         with (
             patch.object(sys, "argv", ["main", "pallets/flask"]),

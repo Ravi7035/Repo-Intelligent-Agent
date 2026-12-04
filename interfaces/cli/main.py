@@ -4,7 +4,7 @@ Run from project root:
     .venv\Scripts\python.exe -m interfaces.cli.main [owner/repo]
     .venv\Scripts\python.exe -m interfaces.cli.main pallets/flask
 
-Commands inside chat: /repo owner/repo, /help, /exit
+Commands inside chat: /repo owner/repo, /issues [limit], /review <pr>, /help, /exit
 """
 import logging
 import sys
@@ -16,7 +16,7 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 from core.agent import build_agent, chat  # noqa: E402
 
 BANNER = """Repository Intelligence Agent (Groq: gpt-oss-120b, LangGraph)
-Commands: /repo owner/repo  switch repository | /help | /exit
+Commands: /repo owner/repo  switch repository | /issues [limit]  categorize issues | /review <pr>  review a PR | /help | /exit
 Example questions:
   - Give me an overview and health summary of this repo
   - What languages and dependencies does it use?
@@ -76,6 +76,50 @@ def main() -> int:
             else:
                 print("Usage: /repo owner/repo")
             continue
+        first_token = user.lower().split(maxsplit=1)[0]
+        if first_token == "/issues":
+            parts = user.split()
+            limit = 10
+            if len(parts) == 2:
+                try:
+                    limit = int(parts[1])
+                    if not 1 <= limit <= 30:
+                        raise ValueError
+                except ValueError:
+                    print("Usage: /issues [limit 1-30]")
+                    continue
+            elif len(parts) > 2:
+                print("Usage: /issues [limit 1-30]")
+                continue
+            if not repo:
+                print("No repository selected. Start with: /repo owner/repo")
+                continue
+            user = (
+                f"Analyze the open issues of this repository (limit {limit}). "
+                "Use analyze_repo_issues, group the results by category, and "
+                "list any potential duplicate candidates."
+            )
+        elif first_token == "/review":
+            parts = user.split()
+            pr_number = None
+            if len(parts) == 2:
+                try:
+                    pr_number = int(parts[1])
+                    if pr_number <= 0:
+                        raise ValueError
+                except ValueError:
+                    pr_number = None
+            if pr_number is None:
+                print("Usage: /review <pr-number>")
+                continue
+            if not repo:
+                print("No repository selected. Start with: /repo owner/repo")
+                continue
+            user = (
+                f"Review pull request #{pr_number} of this repository. "
+                "Use get_pull_request_info and follow the PR review structure "
+                "from your instructions."
+            )
 
         message = f"[Current repository: {repo}]\n{user}" if repo else user
         try:
