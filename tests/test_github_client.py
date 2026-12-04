@@ -1,0 +1,86 @@
+"""Phase 1 unit tests (mocked GitHub API, no internet / no pytest needed).
+
+Run: .venv\\Scripts\\python.exe -m unittest discover -s tests -v
+"""
+import base64
+import json
+import unittest
+
+import httpx
+
+from core.github_client import GitHubClient, RateLimitError, RepoNotFoundError, parse_dependencies
+
+
+def make_client(handler) -> GitHubClient:
+    transport = httpx.MockTransport(handler)
+    return GitHubClient("pallets", "flask", token="test-token",
+                        cache_enabled=False, transport=transport)
+
+
+def json_resp(obj, status=200, headers=None):
+    return httpx.Response(status, json=obj, headers=headers or {})
+
+
+class TestGitHubClient(unittest.TestCase):
+    def test_get_repo_normalizes(self):
+        def handler(req):
+            self.assertTrue(req.url.path.endswith("/repos/pallets/flask"))
+            return json_resp({"full_name": "pallets/flask", "description": "Web framework",
+                              "stargazers_count": 10, "forks_count": 2, "open_issues_count": 3,
+                              "default_branch": "main", "language": "Python",
+                              "license": {"spdx_id": "BSD-3-Clause"}})
+        repo = make_client(handler).get_repo()
+        self.assertEqual(repo["stars"], 10)
+        self.assertEqual(repo["license"], "BSD-3-Clause")
+
+    def test_list_issues_excludes_prs(self):
+        def handler(req):
+            return json_resp([
+                {"number": 1, "title": "Bug", "state": "open", "labels": [{"name": "bug"}],
+                 "user": {"login": "a"}, "created_at": "2024-01-01", "updated_at": "2024-01-02",
+                 "comments": 1, "html_url": "u1"},
+                {"number": 2, "title": "PR as issue", "state": "open", "labels": [],
+                 "user": {"login": "b"}, "created_at": "2024-01-01", "updated_at": "2024-01-02",
+                 "comments": 0, "html_url": "u2", "pull_request": {"url": "x"}},
+            ])
+        issues = make_client(handler).list_issues()
+        self.assertEqual([i["number"] for i in issues], [1])
+        self.assertEqual(issues[0]["labels"], ["bug"])
+
+    def test_404_raises_not_found(self):
+        client = make_client(lambda req: json_resp({"message": "Not Found"}, status=404))
+        with self.assertRaises(RepoNotFoundError):
+            client.get_repo()
+
+    def test_rate_limit_raises(self):
+        client = make_client(lambda req: json_resp({"message": "rate"}, status=403,
+                                                   headers={"x-ratelimit-remaining": "0"}))
+        with self.assertRaises(RateLimitError):
+            client.get_repo()
+
+    def test_get_file_content_decodes_base64(self):
+        payload = base64.b64encode(b"hello world").decode()
+        client = make_client(lambda req: json_resp({"encoding": "base64", "content": payload}))
+        self.assertEqual(client.get_file_content("README.md")["content"], "hello world")
+
+    def test_invalid_full_name(self):
+        with self.assertRaises(ValueError):
+            GitHubClient.from_full_name("badformat")
+
+
+class TestParseDependencies(unittest.TestCase):
+    def test_requirements(self):
+        self.assertEqual(parse_dependencies("requirements.txt", "flask==3.0\nrequests>=2\n# c\n"),
+                         ["flask", "requests"])
+
+    def test_package_json(self):
+        content = json.dumps({"dependencies": {"react": "^18"}, "devDependencies": {"vite": "5"}})
+        self.assertEqual(parse_dependencies("package.json", content), ["react", "vite"])
+
+    def test_pyproject(self):
+        content = '[project]\ndependencies = ["httpx>=0.27", "groq"]\n'
+        self.assertEqual(parse_dependencies("pyproject.toml", content), ["groq", "httpx"])
+
+
+if __name__ == "__main__":
+    unittest.main()
