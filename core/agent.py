@@ -7,7 +7,7 @@ from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
 
-from core.config import GROQ_API_KEY, MODEL_FALLBACK, MODEL_PRIMARY
+from core.config import GROQ_API_KEY, MAX_RESPONSE_TOKENS, MODEL_FALLBACK, MODEL_PRIMARY
 from core.prompts import SYSTEM_PROMPT
 from core.tools import TOOLS
 
@@ -49,13 +49,13 @@ def build_agent():
         model=MODEL_PRIMARY,
         api_key=GROQ_API_KEY,
         temperature=0,
-        max_tokens=4096,
+        max_tokens=MAX_RESPONSE_TOKENS,
     )
     fallback = ChatGroq(
         model=MODEL_FALLBACK,
         api_key=GROQ_API_KEY,
         temperature=0,
-        max_tokens=4096,
+        max_tokens=MAX_RESPONSE_TOKENS,
     )
     # If the primary model fails (rate limit / model error), retry on fallback.
     llm = primary.with_fallbacks([fallback])

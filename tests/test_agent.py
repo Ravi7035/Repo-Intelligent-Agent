@@ -105,6 +105,12 @@ class TestBuildAgent(unittest.TestCase):
         models = [c.kwargs["model"] for c in mock_groq.call_args_list]
         self.assertEqual(models, [MODEL_PRIMARY, MODEL_FALLBACK])
         self.assertTrue(all(c.kwargs["temperature"] == 0 for c in mock_groq.call_args_list))
+        # Groq counts requested output against the 8k TPM limit: keep it small.
+        self.assertTrue(
+            all(c.kwargs["max_tokens"] == agent_module.MAX_RESPONSE_TOKENS
+                for c in mock_groq.call_args_list)
+        )
+        self.assertLessEqual(agent_module.MAX_RESPONSE_TOKENS, 1500)
         primary.with_fallbacks.assert_called_once_with([fallback])
         args, kwargs = mock_create.call_args
         self.assertIs(args[0], llm_chain)

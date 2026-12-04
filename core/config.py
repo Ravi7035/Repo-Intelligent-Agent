@@ -11,6 +11,12 @@ load_dotenv(PROJECT_ROOT / ".env")
 MODEL_PRIMARY = "openai/gpt-oss-120b"
 MODEL_FALLBACK = "openai/gpt-oss-20b"
 
+# Output-token budgets. Groq's on-demand tier allows 8,000 TPM and counts the
+# requested max_tokens against it, so these must stay small (was 4096, which
+# alone reserved over half the per-minute budget on every request).
+MAX_RESPONSE_TOKENS = 1500
+MAX_CATEGORIZATION_TOKENS = 1024
+
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 
