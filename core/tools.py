@@ -6,6 +6,7 @@ from langchain_core.tools import tool
 from core.analysis import analyze_issues
 from core.github_client import GitHubClient, GitHubError
 from core.health import build_snapshot
+from core.hitl import wrap_tool
 from core.reports import save_report
 
 MAX_TOOL_CHARS = 8000
@@ -266,3 +267,7 @@ TOOLS = [
     get_recent_commits,
     get_repo_contributors,
 ]
+
+# Same tools wrapped with human approval (LangGraph interrupt before each
+# execution). Names, descriptions, and argument schemas are preserved.
+TOOLS_WITH_APPROVAL = [wrap_tool(t) for t in TOOLS]
