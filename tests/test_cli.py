@@ -100,6 +100,30 @@ class TestCli(unittest.TestCase):
         self.assertIn("Usage: /issues [limit 1-30]", out)
         chat_fn.assert_not_called()
 
+    def test_activity_command_dispatches_snapshot(self):
+        code, out, chat_fn = run_cli(["main", "pallets/flask"], "/activity 7\n/exit\n")
+        self.assertEqual(code, 0)
+        message = chat_fn.call_args.args[1]
+        self.assertIn("get_repo_activity", message)
+        self.assertIn("last 7 days", message)
+
+    def test_health_command_dispatches_report(self):
+        code, out, chat_fn = run_cli(["main", "pallets/flask"], "/health\n/exit\n")
+        self.assertEqual(code, 0)
+        message = chat_fn.call_args.args[1]
+        self.assertIn("generate_health_report", message)
+        self.assertIn("last 30 days", message)
+
+    def test_activity_health_require_repo_and_valid_days(self):
+        code, out, chat_fn = run_cli(["main"], "/activity\n/health 0\n/exit\n")
+        self.assertEqual(code, 0)
+        self.assertIn("No repository selected", out)
+        chat_fn.assert_not_called()
+        code, out, chat_fn = run_cli(["main", "pallets/flask"], "/health 999\n/activity abc\n/exit\n")
+        self.assertIn("Usage: /health [days 1-365]", out)
+        self.assertIn("Usage: /activity [days 1-365]", out)
+        chat_fn.assert_not_called()
+
     def test_agent_error_does_not_crash(self):
         with (
             patch.object(sys, "argv", ["main", "pallets/flask"]),

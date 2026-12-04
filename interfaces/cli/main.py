@@ -4,7 +4,7 @@ Run from project root:
     .venv\Scripts\python.exe -m interfaces.cli.main [owner/repo]
     .venv\Scripts\python.exe -m interfaces.cli.main pallets/flask
 
-Commands inside chat: /repo owner/repo, /issues [limit], /review <pr>, /help, /exit
+Commands inside chat: /repo owner/repo, /issues [limit], /review <pr>, /activity [days], /health [days], /help, /exit
 """
 import logging
 import sys
@@ -16,7 +16,7 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 from core.agent import build_agent, chat  # noqa: E402
 
 BANNER = """Repository Intelligence Agent (Groq: gpt-oss-120b, LangGraph)
-Commands: /repo owner/repo  switch repository | /issues [limit]  categorize issues | /review <pr>  review a PR | /help | /exit
+Commands: /repo owner/repo  switch repository | /issues [limit]  categorize issues | /review <pr>  review a PR | /activity [days]  activity snapshot | /health [days]  save health report | /help | /exit
 Example questions:
   - Give me an overview and health summary of this repo
   - What languages and dependencies does it use?
@@ -120,6 +120,37 @@ def main() -> int:
                 "Use get_pull_request_info and follow the PR review structure "
                 "from your instructions."
             )
+        elif first_token in ("/activity", "/health"):
+            parts = user.split()
+            days = 30
+            valid = True
+            if len(parts) == 2:
+                try:
+                    days = int(parts[1])
+                    if not 1 <= days <= 365:
+                        raise ValueError
+                except ValueError:
+                    valid = False
+            elif len(parts) > 2:
+                valid = False
+            if not valid:
+                print(f"Usage: {first_token} [days 1-365]")
+                continue
+            if not repo:
+                print("No repository selected. Start with: /repo owner/repo")
+                continue
+            if first_token == "/activity":
+                user = (
+                    f"Show the activity of this repository over the last {days} days. "
+                    "Use get_repo_activity, quote its metrics and health subscores "
+                    "exactly, and cite recent commit SHAs."
+                )
+            else:
+                user = (
+                    f"Generate a health report for this repository over the last {days} days. "
+                    "Use generate_health_report, quote its score, subscores, strengths "
+                    "and concerns exactly, summarize any trend, and give the saved file paths."
+                )
 
         message = f"[Current repository: {repo}]\n{user}" if repo else user
         try:
