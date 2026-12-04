@@ -64,6 +64,13 @@ class TestPromptGuidance(unittest.TestCase):
             self.assertIn(section, prompt)
         self.assertIn("never invent line numbers", prompt)
 
+    def test_activity_health_guidance_present(self):
+        prompt = agent_module.SYSTEM_PROMPT
+        self.assertIn("get_repo_activity", prompt)
+        self.assertIn("generate_health_report", prompt)
+        self.assertIn("EXACTLY as given", prompt)
+        self.assertIn("markdown_path", prompt)
+
 
 class TestBuildAgent(unittest.TestCase):
     def test_missing_key_raises(self):
