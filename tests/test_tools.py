@@ -8,7 +8,13 @@ from unittest.mock import MagicMock, patch
 
 from core.github_client import GitHubError
 from core.prompts import SYSTEM_PROMPT
-from core.tools import MAX_TOOL_CHARS, TOOLS, get_repo_info
+from core.tools import (
+    MAX_TOOL_CHARS,
+    TOOLS,
+    analyze_repo_issues,
+    get_pull_request_info,
+    get_repo_info,
+)
 
 
 def make_client_mock(**methods):
@@ -55,6 +61,37 @@ class TestTools(unittest.TestCase):
             get_repo_info.invoke({"repo": "pallets/flask"})
         ctx.__exit__.assert_called_once()
 
+    def test_analyze_repo_issues_tool(self):
+        ctx = make_client_mock(list_issues=[{"number": 1, "title": "Crash", "body": "", "labels": []}])
+        fake = {"count": 1, "category_counts": {"bug": 1}, "issues": [], "duplicate_candidates": []}
+        with (
+            patch("core.tools.GitHubClient.from_full_name", return_value=ctx),
+            patch("core.tools.analyze_issues", return_value=fake) as mock_analyze,
+        ):
+            out = analyze_repo_issues.invoke({"repo": "pallets/flask", "limit": 5})
+        self.assertEqual(json.loads(out), fake)
+        mock_analyze.assert_called_once()
+
+    def test_get_pull_request_info_tool(self):
+        ctx = make_client_mock(
+            get_pull_request={"number": 42, "title": "Fix"},
+            get_pr_files={"number": 42, "files_changed": 1, "files": [], "combined_patch": ""},
+        )
+        with patch("core.tools.GitHubClient.from_full_name", return_value=ctx):
+            out = get_pull_request_info.invoke({"repo": "pallets/flask", "pr_number": 42})
+        data = json.loads(out)
+        self.assertEqual(data["details"]["number"], 42)
+        self.assertEqual(data["changes"]["files_changed"], 1)
+
+    def test_new_tools_error_becomes_string(self):
+        with patch(
+            "core.tools.GitHubClient.from_full_name", side_effect=ValueError("bad repo")
+        ):
+            self.assertTrue(analyze_repo_issues.invoke({"repo": "x"}).startswith("Error:"))
+            self.assertTrue(
+                get_pull_request_info.invoke({"repo": "x", "pr_number": 1}).startswith("Error:")
+            )
+
     def test_tool_names_match_system_prompt(self):
         names = {t.name for t in TOOLS}
         self.assertEqual(
@@ -68,6 +105,8 @@ class TestTools(unittest.TestCase):
                 "list_repo_issues",
                 "list_repo_pull_requests",
                 "get_pull_request_changes",
+                "analyze_repo_issues",
+                "get_pull_request_info",
                 "get_recent_commits",
                 "get_repo_contributors",
             },

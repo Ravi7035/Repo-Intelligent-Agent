@@ -3,6 +3,7 @@ import json
 
 from langchain_core.tools import tool
 
+from core.analysis import analyze_issues
 from core.github_client import GitHubClient, GitHubError
 
 MAX_TOOL_CHARS = 12000
@@ -69,6 +70,35 @@ def get_pull_request_changes(repo: str, pr_number: int) -> str:
 
 
 @tool
+def analyze_repo_issues(repo: str, state: str = "open", limit: int = 10) -> str:
+    """Analyze issues of a repository (owner/repo): categorize each as bug/feature/question/documentation/performance/other with severity and confidence, and detect potential duplicate pairs. Use for issue triage requests."""
+    try:
+        with GitHubClient.from_full_name(repo) as client:
+            issues = client.list_issues(state=state, limit=limit)
+        result = analyze_issues(issues)
+        return json.dumps(result, indent=2, default=str)[:MAX_TOOL_CHARS]
+    except (GitHubError, ValueError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:  # tool errors must reach the model, not crash the agent
+        return f"Error: unexpected failure: {exc}"
+
+
+@tool
+def get_pull_request_info(repo: str, pr_number: int) -> str:
+    """Get full details of one pull request in a repository (owner/repo): description, author, draft/merged state, additions/deletions, changed files, plus per-file diffs. Use to review a specific PR."""
+    try:
+        with GitHubClient.from_full_name(repo) as client:
+            details = client.get_pull_request(pr_number)
+            files = client.get_pr_files(pr_number)
+        result = {"details": details, "changes": files}
+        return json.dumps(result, indent=2, default=str)[:MAX_TOOL_CHARS]
+    except (GitHubError, ValueError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:  # tool errors must reach the model, not crash the agent
+        return f"Error: unexpected failure: {exc}"
+
+
+@tool
 def get_recent_commits(repo: str, limit: int = 10) -> str:
     """List recent commits of a repository (owner/repo): SHA, message, author, date."""
     return _run(repo, "list_commits", limit=limit)
@@ -89,6 +119,8 @@ TOOLS = [
     list_repo_issues,
     list_repo_pull_requests,
     get_pull_request_changes,
+    analyze_repo_issues,
+    get_pull_request_info,
     get_recent_commits,
     get_repo_contributors,
 ]
