@@ -4,7 +4,7 @@ Run from project root:
     .venv\Scripts\python.exe -m interfaces.cli.main [owner/repo]
     .venv\Scripts\python.exe -m interfaces.cli.main pallets/flask
 
-Commands inside chat: /repo owner/repo, /issues [limit], /review <pr>, /activity [days], /health [days], /hitl [on|off], /help, /exit
+Commands inside chat: /repo owner/repo, /issues [limit], /review <pr>, /activity [days], /health [days], /download <kind> [limit], /hitl [on|off], /help, /exit
 Start with --no-hitl to disable tool approval prompts.
 """
 import json
@@ -20,7 +20,7 @@ from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
 from core.agent import build_agent, chat  # noqa: E402
 
 BANNER = """Repository Intelligence Agent (Groq: gpt-oss-120b, LangGraph)
-Commands: /repo owner/repo  switch repository | /issues [limit]  categorize issues | /review <pr>  review a PR | /activity [days]  activity snapshot | /health [days]  save health report | /hitl [on|off]  tool approvals | /help | /exit
+Commands: /repo owner/repo  switch repository | /issues [limit]  categorize issues | /review <pr>  review a PR | /activity [days]  activity snapshot | /health [days]  save health report | /download <kind> [limit]  save PDF to Downloads (commits|issues|pull_requests|contributors|overview|health) | /hitl [on|off]  tool approvals | /help | /exit
 Example questions:
   - Give me an overview and health summary of this repo
   - What languages and dependencies does it use?
@@ -204,6 +204,32 @@ def main() -> int:
                 f"Review pull request #{pr_number} of this repository. "
                 "Use get_pull_request_info and follow the PR review structure "
                 "from your instructions."
+            )
+        elif first_token == "/download":
+            parts = user.split()
+            kinds = ("commits", "issues", "pull_requests", "contributors", "overview", "health")
+            kind = parts[1] if len(parts) >= 2 else None
+            limit = 100
+            valid = kind in kinds
+            if valid and len(parts) == 3:
+                try:
+                    limit = int(parts[2])
+                    if not 1 <= limit <= 500:
+                        raise ValueError
+                except ValueError:
+                    valid = False
+            elif valid and len(parts) != 2:
+                valid = False
+            if not valid:
+                print("Usage: /download <commits|issues|pull_requests|contributors|overview|health> [limit 1-500]")
+                continue
+            if not repo:
+                print("No repository selected. Start with: /repo owner/repo")
+                continue
+            user = (
+                f"Download the {kind} of this repository as a PDF (limit {limit}). "
+                "Use download_repo_pdf, then tell me the exact saved pdf_path, "
+                "the row count, and whether it was truncated."
             )
         elif first_token in ("/activity", "/health"):
             parts = user.split()

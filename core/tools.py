@@ -7,6 +7,7 @@ from core.analysis import analyze_issues
 from core.github_client import GitHubClient, GitHubError
 from core.health import build_snapshot
 from core.hitl import wrap_tool
+from core.pdf import clamp_limit, save_pdf
 from core.reports import save_report
 
 MAX_TOOL_CHARS = 8000
@@ -251,6 +252,99 @@ def get_repo_contributors(repo: str, limit: int = 10) -> str:
     return _run(repo, "get_contributors", limit=limit)
 
 
+@tool
+def download_repo_pdf(
+    repo: str, kind: str = "commits", limit: int = 100, state: str = "open", days: int = 30
+) -> str:
+    """Download repository data as a PDF saved to the user's local Downloads folder.
+
+    Use whenever the user asks to download, export, or save-as-PDF anything
+    about a repository (e.g. "download the overall commit history as PDF").
+    kind is one of: commits (paginated commit history, up to 500 rows),
+    issues, pull_requests, contributors, overview, health.
+    limit caps row count (default 100, max 500); state applies to
+    issues/pull_requests (open/closed/all); days applies to health.
+    Returns the exact saved pdf_path, row_count, and whether results were
+    truncated at the cap. Never invent PDF contents.
+    """
+    try:
+        limit = clamp_limit(limit)
+        with GitHubClient.from_full_name(repo) as client:
+            if kind == "commits":
+                commits, truncated = client.list_all_commits(limit=limit)
+                data: dict = {
+                    "repo": {"full_name": repo},
+                    "commits": commits,
+                    "row_count": len(commits),
+                    "truncated": truncated,
+                    "caveats": [
+                        f"Commit history capped at {limit} rows for this download.",
+                        "Use a smaller limit or the GitHub web UI for the full history.",
+                    ],
+                }
+            elif kind == "issues":
+                issues = client.list_issues(state=state, limit=limit)
+                # Heuristic-only categorization for exports: no LLM call, so
+                # downloads stay fast and work offline/without a Groq key.
+                analyzed = analyze_issues(issues, model_call=lambda prompt: "")
+                data = {
+                    "repo": {"full_name": repo},
+                    "issues": analyzed.get("issues", issues),
+                    "category_counts": analyzed.get("category_counts", {}),
+                    "row_count": len(issues),
+                    "truncated": len(issues) >= limit,
+                    "caveats": [f"Issues capped at {limit} rows (state={state})."],
+                }
+            elif kind == "pull_requests":
+                prs = client.list_pull_requests(state=state, limit=limit)
+                data = {
+                    "repo": {"full_name": repo},
+                    "pull_requests": prs,
+                    "row_count": len(prs),
+                    "truncated": len(prs) >= limit,
+                    "caveats": [f"Pull requests capped at {limit} rows (state={state})."],
+                }
+            elif kind == "contributors":
+                contributors = client.get_contributors(limit=limit)
+                data = {
+                    "repo": {"full_name": repo},
+                    "contributors": contributors,
+                    "row_count": len(contributors),
+                    "truncated": len(contributors) >= limit,
+                    "caveats": [f"Contributors capped at {limit} rows."],
+                }
+            elif kind == "overview":
+                data = {
+                    "repo": client.get_repo(),
+                    "languages": client.get_languages(),
+                    "row_count": 0,
+                    "truncated": False,
+                    "caveats": [],
+                }
+            elif kind == "health":
+                snapshot = build_snapshot(client, days=days)
+                data = {
+                    "repo": snapshot.get("repo"),
+                    "health": snapshot.get("health"),
+                    "metrics": snapshot.get("metrics"),
+                    "row_count": 0,
+                    "truncated": False,
+                    "caveats": snapshot.get("caveats", []),
+                }
+            else:
+                return (
+                    "Error: unknown kind "
+                    f"{kind!r}. Valid kinds: commits, issues, pull_requests, "
+                    "contributors, overview, health."
+                )
+        saved = save_pdf(kind, data)
+        return _dump({**saved, "repo": repo, "limit": limit, "truncated": data["truncated"]})
+    except (GitHubError, ValueError) as exc:
+        return f"Error: {exc}"
+    except Exception as exc:  # tool errors must reach the model, not crash the agent
+        return f"Error: unexpected failure: {exc}"
+
+
 TOOLS = [
     get_repo_info,
     get_repo_languages,
@@ -266,6 +360,7 @@ TOOLS = [
     generate_health_report,
     get_recent_commits,
     get_repo_contributors,
+    download_repo_pdf,
 ]
 
 # Same tools wrapped with human approval (LangGraph interrupt before each

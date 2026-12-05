@@ -4,5 +4,6 @@ httpx==0.29.0
 langchain-core==1.9.0
 langchain-groq==1.2.1
 langgraph==1.2.25
+fpdf2==2.8.7
 langsmith==0.16.8
 python-dotenv==1.2.4

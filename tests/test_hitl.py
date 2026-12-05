@@ -105,7 +105,7 @@ class TestWrapTool(unittest.TestCase):
 
     def test_all_tools_wrapped_with_same_names(self):
         self.assertEqual([t.name for t in TOOLS_WITH_APPROVAL], [t.name for t in TOOLS])
-        self.assertEqual(len(TOOLS_WITH_APPROVAL), 14)
+        self.assertEqual(len(TOOLS_WITH_APPROVAL), 15)
 
 
 if __name__ == "__main__":

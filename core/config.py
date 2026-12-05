@@ -54,6 +54,11 @@ GITHUB_API_BASE = "https://api.github.com"
 CACHE_DIR = PROJECT_ROOT / "cache"
 CACHE_TTL_SECONDS = 900  # 15 minutes
 REPORTS_DIR = PROJECT_ROOT / "reports"
+# User-facing PDF downloads ("download X as PDF") land in the OS Downloads
+# folder by default, not in reports/. Falls back to REPORTS_DIR if the
+# home directory is not writable (see core.pdf).
+DOWNLOADS_DIR = Path.home() / "Downloads"
+MAX_PDF_ROWS = 500
 
 # Truncation limits (protect LLM context / Groq free quota)
 MAX_TREE_ENTRIES = 200

@@ -296,8 +296,10 @@ class GitHubClient:
         return {"number": number, "files_changed": len(files), "files": files,
                 "combined_patch": "\n".join(total_patch)[:MAX_DIFF_CHARS]}
 
-    def list_commits(self, limit: int = 20, since: str | None = None) -> list[dict]:
-        params: dict[str, Any] = {"per_page": min(limit, 100)}
+    def list_commits(
+        self, limit: int = 20, since: str | None = None, page: int = 1
+    ) -> list[dict]:
+        params: dict[str, Any] = {"per_page": min(limit, 100), "page": page}
         if since:
             params["since"] = since
         d = self._get(self._repo_path("/commits"), params)
@@ -312,6 +314,32 @@ class GitHubClient:
                 "url": c["html_url"],
             })
         return out
+
+    def list_all_commits(
+        self, limit: int = 100, since: str | None = None
+    ) -> tuple[list[dict], bool]:
+        """Fetch up to ``limit`` commits across pages.
+
+        Returns ``(commits, truncated)`` where ``truncated`` is True when
+        the repository has more commits beyond ``limit`` (so callers can
+        state this in exports). Stops early on a short/empty page.
+        """
+        commits: list[dict] = []
+        page = 1
+        truncated = False
+        while len(commits) < limit:
+            batch = self.list_commits(limit=100, since=since, page=page)
+            if not batch:
+                break
+            commits.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+            if len(commits) >= limit:
+                # One more probe page tells us whether more exist.
+                truncated = bool(self.list_commits(limit=1, since=since, page=page))
+                break
+        return commits[:limit], truncated
 
     def get_contributors(self, limit: int = MAX_LIST_ITEMS) -> list[dict]:
         d = self._get(self._repo_path("/contributors"), {"per_page": min(limit, 100)})

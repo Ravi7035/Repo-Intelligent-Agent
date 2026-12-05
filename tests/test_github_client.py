@@ -124,6 +124,28 @@ class TestGitHubClient(unittest.TestCase):
         with self.assertRaises(RepoNotFoundError):
             client.get_pull_request(999)
 
+    def test_list_all_commits_paginates_and_flags_truncation(self):
+        def commit(i):
+            return {"sha": f"s{i}", "html_url": f"u{i}",
+                    "commit": {"message": f"m{i}", "author": {"name": "dev", "date": "2024-01-01"}}}
+
+        def handler(req):
+            page = int(req.url.params.get("page", "1"))
+            per_page = int(req.url.params.get("per_page", "100"))
+            # 250 commits total, served in pages of per_page.
+            start = (page - 1) * per_page
+            end = min(start + per_page, 250)
+            return json_resp([commit(i) for i in range(start, end)])
+
+        client = make_client(handler)
+        commits, truncated = client.list_all_commits(limit=200)
+        self.assertEqual(len(commits), 200)
+        self.assertTrue(truncated)  # 50 more exist beyond the cap
+
+        commits, truncated = client.list_all_commits(limit=500)
+        self.assertEqual(len(commits), 250)
+        self.assertFalse(truncated)
+
     def test_invalid_full_name(self):
         with self.assertRaises(ValueError):
             GitHubClient.from_full_name("badformat")

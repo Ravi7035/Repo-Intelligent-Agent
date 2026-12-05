@@ -131,6 +131,7 @@ The CLI prints `[tools used: ...]` after each turn so you can see which tools th
 | `/review <pr-number>` | Review one pull request using its details and per-file diffs. |
 | `/activity [days]` | Show a deterministic activity/health snapshot without saving files (days 1–365, default 30). |
 | `/health [days]` | Generate and save a Markdown + JSON health report (days 1–365, default 30). |
+| `/download <kind> [limit]` | Save a PDF of repository data to your local `Downloads` folder (kinds: `commits`, `issues`, `pull_requests`, `contributors`, `overview`, `health`; limit 1–500, default 100). |
 | `/hitl` | Show whether tool approvals are on or off. |
 | `/hitl on` / `/hitl off` | Toggle human approval for tool calls while preserving conversation history. |
 | `/help` | Show the command banner and examples. |
@@ -148,6 +149,8 @@ Agent> ...
 You> /issues 8
 You> /review 5665
 You> /health 30
+You> /download commits 200
+You> Download the overall commit history as PDF
 You> /exit
 ```
 
@@ -220,8 +223,18 @@ The agent can call these read-only tools:
 - `generate_health_report`
 - `get_recent_commits`
 - `get_repo_contributors`
+- `download_repo_pdf`
 
 Tool returns are size-bounded and JSON-safe: lists and long values are trimmed structurally with a `truncated` marker rather than cut mid-string.
+
+## PDF downloads
+
+Whenever you ask to download/export something as a PDF — in natural language ("download the overall commit history as PDF") or via `/download <kind> [limit]` — the agent calls `download_repo_pdf`, which fetches the data from the GitHub API and renders a deterministic PDF (no LLM-generated content) with `fpdf2` (`core/pdf.py`). The PDF is saved to your local **Downloads** folder as `<owner>-<repo>-<kind>-<timestamp>.pdf`, and the agent prints the exact `pdf_path`, row count, and whether results were truncated.
+
+- Style: professional light theme — navy cover band, running header/footer with page numbers, KPI cards, zebra tables with repeated headers, and progress bars (health subscores, language share). Fonts are embedded Segoe UI (Calibri/Arial/Helvetica fallbacks) with a symbol fallback font, so full Unicode renders correctly; PDFs are larger than core-font ones because the font is embedded.
+- Kinds: `commits` (paginated, up to 500 rows), `issues` (heuristic categories only — no LLM call), `pull_requests`, `contributors`, `overview`, `health`.
+- Downloads are capped at 500 rows (default 100) to protect GitHub rate limits and PDF size; the PDF states this cap when truncated.
+- Like every tool, downloads pause for HITL approval by default. This is the agent's only local file write — it stays read-only with respect to GitHub.
 
 ## Health reports
 
@@ -267,6 +280,7 @@ core/
   github_client.py  GitHub REST client with cache and error handling
   health.py         Deterministic activity metrics and health scoring
   hitl.py           LangGraph interrupt-based tool approval
+  pdf.py            Deterministic PDF rendering for on-demand downloads (~/Downloads)
   prompts.py        System prompt and agent behavior rules
   reports.py        Markdown/JSON health report rendering and trend comparison
   tools.py          LangChain tools exposed to the agent

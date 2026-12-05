@@ -6,6 +6,7 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+from core.analysis import analyze_issues as real_analyze_issues
 from core.github_client import GitHubError
 from core.prompts import SYSTEM_PROMPT
 from core.tools import (
@@ -16,6 +17,7 @@ from core.tools import (
     generate_health_report,
     get_pull_request_changes,
     get_pull_request_info,
+    download_repo_pdf,
     get_repo_activity,
     get_repo_info,
     get_repo_structure,
@@ -190,6 +192,55 @@ class TestTools(unittest.TestCase):
         self.assertNotIn("languages", data)
         self.assertEqual(data["markdown_path"], "reports/x.md")
 
+    def test_download_commits_pdf_tool(self):
+        ctx = make_client_mock()
+        ctx.__enter__.return_value.list_all_commits.return_value = (
+            [{"sha": "abc1234", "date": "2026-12-01", "author": "dev", "message": "fix"}],
+            False,
+        )
+        with (
+            patch("core.tools.GitHubClient.from_full_name", return_value=ctx),
+            patch("core.tools.save_pdf", return_value={
+                "pdf_path": "C:/Users/x/Downloads/a-b-commits-1.pdf",
+                "kind": "commits", "row_count": 1, "truncated": False,
+            }) as mock_save,
+        ):
+            out = download_repo_pdf.invoke({"repo": "a/b", "kind": "commits", "limit": 50})
+        data = json.loads(out)
+        self.assertEqual(data["pdf_path"], "C:/Users/x/Downloads/a-b-commits-1.pdf")
+        self.assertEqual(data["row_count"], 1)
+        self.assertFalse(data["truncated"])
+        mock_save.assert_called_once()
+        saved_data = mock_save.call_args.args[1]
+        self.assertEqual(saved_data["commits"][0]["sha"], "abc1234")
+
+    def test_download_unknown_kind_is_error_string(self):
+        ctx = make_client_mock()
+        with patch("core.tools.GitHubClient.from_full_name", return_value=ctx):
+            out = download_repo_pdf.invoke({"repo": "a/b", "kind": "bogus"})
+        self.assertTrue(out.startswith("Error:"), out)
+
+    def test_download_error_becomes_string(self):
+        with patch(
+            "core.tools.GitHubClient.from_full_name", side_effect=ValueError("bad repo")
+        ):
+            out = download_repo_pdf.invoke({"repo": "x", "kind": "commits"})
+        self.assertTrue(out.startswith("Error:"), out)
+
+    def test_download_issues_uses_no_llm(self):
+        ctx = make_client_mock(list_issues=[
+            {"number": 1, "title": "Crash", "body": "", "labels": [], "url": "u"}])
+        with (
+            patch("core.tools.GitHubClient.from_full_name", return_value=ctx),
+            patch("core.tools.save_pdf", return_value={
+                "pdf_path": "p.pdf", "kind": "issues", "row_count": 1, "truncated": False}),
+            patch("core.tools.analyze_issues", wraps=real_analyze_issues) as spy,
+        ):
+            out = download_repo_pdf.invoke({"repo": "a/b", "kind": "issues"})
+        self.assertEqual(json.loads(out)["kind"], "issues")
+        # model_call must be the no-op lambda, not None (which would hit Groq).
+        self.assertIsNotNone(spy.call_args.kwargs.get("model_call"))
+
     def test_tool_names_match_system_prompt(self):
         names = {t.name for t in TOOLS}
         self.assertEqual(
@@ -209,6 +260,7 @@ class TestTools(unittest.TestCase):
                 "generate_health_report",
                 "get_recent_commits",
                 "get_repo_contributors",
+                "download_repo_pdf",
             },
         )
         for name in names:

@@ -163,6 +163,24 @@ class TestCli(unittest.TestCase):
         self.assertIn("Usage: /activity [days 1-365]", out)
         chat_fn.assert_not_called()
 
+    def test_download_command_dispatches_pdf(self):
+        code, out, chat_fn = run_cli(["main", "pallets/flask"], "/download commits 200\n/exit\n")
+        self.assertEqual(code, 0)
+        message = chat_fn.call_args.args[1]
+        self.assertIn("download_repo_pdf", message)
+        self.assertIn("commits", message)
+        self.assertIn("limit 200", message)
+        self.assertIn("pdf_path", message)
+
+    def test_download_requires_repo_and_valid_kind_limit(self):
+        code, out, chat_fn = run_cli(["main"], "/download commits\n/exit\n")
+        self.assertIn("No repository selected", out)
+        chat_fn.assert_not_called()
+        code, out, chat_fn = run_cli(
+            ["main", "pallets/flask"], "/download bogus\n/download commits 9999\n/exit\n")
+        self.assertEqual(out.count("Usage: /download"), 2)
+        chat_fn.assert_not_called()
+
     def test_hitl_toggle_rebuilds_with_same_checkpointer(self):
         build_mock = MagicMock(return_value=object())
         with (
